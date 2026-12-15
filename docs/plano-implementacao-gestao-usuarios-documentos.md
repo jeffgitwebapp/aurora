@@ -1,6 +1,6 @@
 # Plano de Implementação — Gestão de Usuários e de Documentos da Base RAG (Aurora v1.2)
 
-> **Status:** G0 em andamento (plano aprovado pela usuária em 15/12/2026; branch `feature/v1.2-gestao-usuarios-documentos` criada a partir da `develop` em `1af5478`).
+> **Status:** G0 concluída (plano aprovado e commitado); **G1 implementada e validada localmente em 15/12/2026, sem commit**. Branch `feature/v1.2-gestao-usuarios-documentos`, criada a partir da `develop` em `1af5478`.
 > **Fonte da verdade desta frente.** As regras do motor de chat continuam em [plano-implementacao-adicionando-agente-aurora.md](./plano-implementacao-adicionando-agente-aurora.md); o que este plano muda nelas está na seção 2.
 
 ---
@@ -104,7 +104,8 @@ Continuam valendo sem mudança: **R-04** (triagem antes de conteúdo, determiní
 ```text
 src/backend/src/aurora_backend/
   shared/persistence/mongo.py          # cliente assíncrono (PyMongo AsyncMongoClient), índices, carga inicial
-  shared/persistence/vector_index.py   # porta VectorIndex + adaptador Chroma (chromadb-client, HTTP) + versão em memória
+  shared/persistence/vector_index/     # porta VectorIndex + adaptador Chroma (chromadb-client, HTTP) + versão em memória
+  lifespan.py                          # subida/desligamento: Mongo (AURORA_MONGODB_URI) e busca vetorial (AURORA_CHROMA_URL)
   contexts/access/                     # NOVO: autenticação da equipe, perfis, permissões, auditoria
     features/login/ logout/ me/ change_password/
     features/manage_users/ manage_profiles/ audit_log/
@@ -119,7 +120,7 @@ src/backend/src/aurora_backend/
     services/chunking/
     services/documents/   (port.py, service.py, mongo_repository.py)
   contexts/conversation/services/
-    embedding_model/      # NOVO: port.py, local_e5.py (multilingual-e5-small), fake.py (testes)
+    embedding_model/      # NOVO: port.py, local_e5.py (multilingual-e5-small), factory.py
     knowledge_base/       # ganha a fonte Mongo + busca híbrida, sem mudar a porta KnowledgeRetriever
 ```
 
@@ -186,10 +187,11 @@ Sessão: token opaco em `Authorization: Bearer`, guardado no front só em memór
 
 ### 5.7 Docker Compose e portabilidade dos dados
 
-- Serviço `chroma` (imagem oficial `chromadb/chroma`, versão fixada) com persistência em `./data/chroma` (local) e `/opt/aurora/data/chroma` (EC2), **sem porta exposta** e com token de autenticação entre backend e Chroma. Se a pasta se perder, `scripts/rebuild_vector_index.py` reconstrói as coleções a partir do Mongo.
+- Serviço `chroma` (imagem oficial `chromadb/chroma:1.5.9`, com o cliente `chromadb-client` na mesma versão) com persistência em volume do Docker (local) e `/opt/aurora/data/chroma` (EC2), **sem porta exposta**. O servidor Chroma 1.x **não tem autenticação própria** (constatado na G1/T3); o isolamento vem da rede interna do compose, onde só o backend o alcança. Se a pasta se perder, `scripts/rebuild_vector_index.py` reconstrói as coleções a partir do Mongo.
 - Serviço `mongo` (MongoDB Community, versão fixada) com usuário root por variável (`MONGODB_INITDB_ROOT_USERNAME`/`PASSWORD`) e um usuário da aplicação só com acesso ao banco `aurora`. **Sem porta exposta** em produção; o backend conecta por `AURORA_MONGODB_URI` na rede interna do compose.
-- Dados em **bind mount**: `./data/mongo` no ambiente local (no `.gitignore`) e `/opt/aurora/data/mongo` na EC2.
-- Scripts `scripts/mongo-backup.sh` (`mongodump --archive --gzip` para `/opt/aurora/backups`) e `scripts/mongo-restore.sh`. Para migrar de máquina: backup → copiar o arquivo → restore. Também é possível copiar a pasta com o container parado.
+- Dados: na EC2, **bind mount** em `/opt/aurora/data/mongo` e `/opt/aurora/data/chroma` (G6). No ambiente local, **volumes do Docker** (`aurora-mongo-data`, `aurora-chroma-data`), porque o Mongo não funciona numa pasta do Windows montada pelo WSL (`/mnt/c`, erro do WiredTiger constatado na G1/T6). `AURORA_MONGO_DATA`/`AURORA_CHROMA_DATA` no `.env` da raiz trocam por uma pasta Linux. A portabilidade local é pelo backup da T7.
+- Senhas no `.env` da raiz (ignorado pelo git; modelo em `.env.example`): root do Mongo só para administração e `aurora_app` (criado por `infra/mongo/init/01-create-app-user.js` na primeira subida) com `readWrite` só no banco `aurora`. Localmente, Mongo e Chroma ficam em `127.0.0.1` (27017 e 8001) para ferramentas e testes; em produção, sem porta exposta.
+- Scripts `infra/mongo/backup.sh` (`mongodump --archive --gzip` + `.sha256`, só o banco `aurora`) e `infra/mongo/restore.sh` (confere o checksum, exige `--confirmar`, apaga o banco e restaura). Rodam pelo `docker compose exec` com a senha root do ambiente do container; `AURORA_COMPOSE` escolhe o compose (produção: `-f docker-compose.prod.yml`). Para migrar de máquina: backup → copiar o arquivo e o `.sha256` → restore. O usuário `aurora_app` não vai no backup: cada máquina o cria com a senha do próprio `.env`.
 - `backend` com `depends_on: mongo, chroma (service_healthy)`.
 
 ### 5.8 Otimizações do modelo e do índice vetorial (aprovadas em 15/12/2026)
@@ -215,8 +217,8 @@ Sessão: token opaco em `Authorization: Bearer`, guardado no front só em memór
 
 | Ordem | ID | Fase | Depende de | Status |
 |---:|---|---|---|---|
-| 0 | G0 | Plano e branch | — | **Em andamento** (branch criada; plano escrito, sem commit) |
-| 1 | G1 | Mongo e Chroma no compose local, pastas de dados, cliente e índices, carga inicial, porta `EmbeddingModel` com o `multilingual-e5-small` em ONNX (O-01 a O-03, O-08), backup/restauração e reconstrução do índice, testes de integração na CI | G0 | Não iniciada |
+| 0 | G0 | Plano e branch | — | **Concluída** (branch criada; plano aprovado e commitado em `61980f9` e `8e02247`) |
+| 1 | G1 | Mongo e Chroma no compose local, volumes, cliente e índices, porta `EmbeddingModel` com o `multilingual-e5-small` em ONNX (O-01 a O-03, O-05, O-08), porta `VectorIndex`, backup/restauração, testes de integração na CI. A reconstrução do índice (`scripts/rebuild_vector_index.py`) passou para a G3, porque depende dos trechos | G0 | **Implementada e validada localmente (15/12/2026), sem commit.** Não muda nada na EC2; o workflow `integration.yml` só roda no GitHub depois do push |
 | 2 | G2 | Acesso: login da equipe, troca obrigatória da senha, `permissions`/`profiles`, guardas por flag, gestão de usuários, auditoria; relatora no Mongo com a flag `report` | G1 | Não iniciada |
 | 3 | G3 | Documentos: envio nos 4 formatos com metadados, extração, divisão em trechos, vetores em lotes e em segundo plano (O-04 a O-07, O-09), edição, remoção, revisão, publicação de versão com troca atômica, reativação, importação da base atual | G2 | Não iniciada |
 | 4 | G4 | Chat lendo a versão ativa do Mongo (busca híbrida + seletor), `AURORA_KB_SOURCE`, medição com o dataset de `evals/v1_2` comparada ao BM25 atual | G3 | Não iniciada |
@@ -261,7 +263,7 @@ O mesmo do plano do agente (R-13): implementação + testes + commit + publicaç
 | Busca vetorial pior que o BM25 em termos jurídicos (V-04) | Busca híbrida e medição no dataset antes de ligar (G4) |
 | Memória insuficiente na EC2 (V-02) | Confirmar GD-01 antes da G6 |
 | Dados das relatoras agora persistem (V-09) | Cifra com chave derivada da senha; revisão de LGPD antes de uso real (R-14) |
-| Perda de dados do Mongo | Bind mount + `mongodump` agendável; restauração testada na G1 |
+| Perda de dados do Mongo | Bind mount na EC2 + `infra/mongo/backup.sh` agendável; ida e volta e restauração em máquina nova testadas na G1 |
 | Documento enviado com conteúdo não confiável que tenta instruir o LLM | O conteúdo só entra como trecho citável, já tratado pelo prompt versionado e pelo guardrail de saída; revisão humana (`review_documents`) antes de uso real |
 
 ---
@@ -273,3 +275,4 @@ O mesmo do plano do agente (R-13): implementação + testes + commit + publicaç
 | 15/12/2026 | G0 | Levantamento do estado atual (backend, frontend, base, plano do agente, requisitos, skill). Proposta de escopo apresentada e ajustada pela usuária: login pelo Google descartado (GU-01), perfis e flags (GU-02/GU-03), admin `jjs@cesar.school` com senha padrão `admin` e troca obrigatória (GU-04), MongoDB vetorial no compose com dados portáveis (GU-07), quatro formatos de documento (GU-08), relatora com o cadastro atual (GU-06). Branch `feature/v1.2-gestao-usuarios-documentos` criada a partir da `develop` (`1af5478`); este plano escrito | Commit `61980f9` | Claude Code + usuária |
 | 15/12/2026 | G0 | GD-02 resolvida (GU-09): a usuária sugeriu `sentence-transformers` + `chromadb` com `paraphrase-multilingual-MiniLM-L12-v2`; ficou **Mongo + Chroma com `multilingual-e5-small`** (o MiniLM lê só 128 tokens). Busca vetorial do Mongo (`mongot`/`atlas-local`) e embeddings do Gemini descartados. Otimizações O-01 a O-10 aprovadas | Este arquivo | Claude Code + usuária |
 | 15/12/2026 | G0 | GD-01 (a EC2 atende), GD-03 (sem HTTPS por enquanto, risco aceito) e GD-04 (publicar exige `approved` em todos os documentos da versão; a base importada fica como versão inicial em demonstração) resolvidas pela usuária. Nenhuma decisão aberta bloqueia as fases | Este arquivo | Claude Code + usuária |
+| 15/12/2026 | G1 | **Implementada e validada localmente** em 9 tarefas, cada uma aprovada pela usuária. **T1:** o `fastembed` 0.10 não traz o `multilingual-e5-small` pronto; funciona como modelo customizado com o ONNX oficial `intfloat/multilingual-e5-small` `onnx/model.onnx` (fp32, escolhido pela usuária; o int8 do `Xenova` ficou como alternativa: 530 MB contra 940 MB de memória). **T2:** `fastembed>=0.10,<0.11`; porta `EmbeddingModel` (`services/embedding_model/`: `port`, `local_e5` com prefixos e5, vetor conferido e falha fechada, `factory` por `AURORA_EMBEDDING_MODEL_DIR`/`AURORA_EMBEDDING_THREADS`); `scripts/download_embedding_model.py` (revisão `614241f6`). **T3:** `chromadb-client` 1.5.9 e imagem `chromadb/chroma:1.5.9`; porta `VectorIndex` (`shared/persistence/vector_index/`: `port`, `memory`, `chroma`). Achados: o Chroma 1.x **não tem autenticação** (isolamento pela rede do compose) e o upsert dele mescla metadados (o adaptador apaga e regrava); o `httpx` virou dependência de produção. **T4:** `pymongo` 4.20 e imagem `mongo:9.0.9`; `shared/persistence/mongo.py` (configuração, `ping`, 11 índices de nome fixo, versão ativa única por índice parcial, URI nunca em log). **T5:** Dockerfile com etapa `embedding-model` (download na revisão fixada, em cache) e `HF_HUB_OFFLINE=1`; `aurora_backend/lifespan.py` abre Mongo e busca vetorial (modelo + aquecimento + Chroma) só com as variáveis; sem elas, o app sobe como antes. Imagem: ~0,55 GB comprimida; pronta em 10 s sem internet, como `nobody`; 832 MiB com a busca vetorial, 68 MiB sem. **T6:** `docker-compose.yml` local com `mongo` e `chroma`, `infra/mongo/init/01-create-app-user.js` (`aurora_app` com `readWrite` só no `aurora`), `.env.example`, `.gitignore` da raiz e `.env` local (ignorado). O Mongo **não funciona** em pasta do Windows (`/mnt/c`): local usa volumes do Docker. O Chroma não tem ferramenta de `healthcheck`: o backend tenta por ~30 s. Stack completo saudável, chat respondendo pelo front, ~1,2 GB de memória. **T7:** `infra/mongo/backup.sh` e `restore.sh`; ida e volta e restauração em Mongo novo testadas. **T8:** `.gitattributes` (`*.sh` em LF), `tests/conftest.py` (`AURORA_REQUIRE_INTEGRATION=1`) e `.github/workflows/integration.yml` (Mongo e Chroma como serviços, modelo em cache). **T9:** 447 testes passando e 7 de integração pulados sem serviços; com Mongo, Chroma e o modelo reais, os 7 de integração passam; `ruff check`, `ruff format --check` e `compileall` ok; nenhum arquivo de `src/frontend` mudou | Árvore de trabalho (sem commit) | Claude Code + usuária |

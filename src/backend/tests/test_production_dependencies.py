@@ -85,7 +85,9 @@ def test_guard_detects_dev_only_packages() -> None:
     assert "google-genai" in allowed
     assert "httpx2" in allowed
     assert "pytest" not in allowed
-    assert "httpx" not in allowed
+    assert "ruff" not in allowed
+    # httpx passou a ser de produção com o chromadb-client (G1/T3), que o usa por baixo.
+    assert "httpx" in allowed
 
 
 def test_dev_only_ingestion_is_never_imported_by_the_application() -> None:

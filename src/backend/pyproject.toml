@@ -5,9 +5,12 @@ description = "Aurora — backend de protótipo local (texto simulado, sem persi
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.6.0",
+    "chromadb-client>=1.5.9,<1.6",
     "cryptography>=50.0.2",
     "fastapi",
+    "fastembed>=0.10,<0.11",
     "google-genai>=3.0.0,<4",
+    "pymongo>=4.20,<5",
     "snowballstemmer>=3",
     "uvicorn[standard]",
 ]
@@ -30,6 +33,9 @@ packages = ["src/aurora_backend"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "integration: usa serviços reais (Mongo, Chroma, modelo); pulado sem as variáveis AURORA_TEST_*",
+]
 
 [tool.ruff]
 target-version = "py312"

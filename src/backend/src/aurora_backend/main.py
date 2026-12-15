@@ -32,6 +32,7 @@ from aurora_backend.contexts.questionnaire.services.questionnaire.service import
 )
 from aurora_backend.contexts.referral.services.catalog.port import ServiceCatalog
 from aurora_backend.contexts.referral.services.catalog.service import CatalogService
+from aurora_backend.lifespan import Lifespan, infrastructure_lifespan
 
 # Filho de "uvicorn.error" para que o motor ativo apareça no log de subida do uvicorn.
 logger = logging.getLogger("uvicorn.error.aurora")
@@ -49,8 +50,11 @@ def create_app(
     account_service: Accounts | None = None,
     module_catalog: ModuleCatalog | None = None,
     safety_guide: SafetyGuide | None = None,
+    lifespan: Lifespan | None = None,
 ) -> FastAPI:
     application = FastAPI(
+        # Mongo e busca vetorial abertos na subida e fechados no desligamento; opcionais.
+        lifespan=lifespan if lifespan is not None else infrastructure_lifespan(),
         title="Aurora (protótipo local)",
         description=(
             "Protótipo com serviços de triagem, limite de escopo, conhecimento, "

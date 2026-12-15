@@ -1,4 +1,45 @@
+# Ambiente local: backend, frontend, MongoDB (dados) e ChromaDB (vetores).
+# Antes do primeiro `docker compose up`, copie .env.example para .env e defina as senhas.
+# Produção (EC2) usa docker-compose.prod.yml, que só muda na fase G6.
+
 services:
+  mongo:
+    image: mongo:9.0.9
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${AURORA_MONGO_ROOT_PASSWORD:?defina AURORA_MONGO_ROOT_PASSWORD no .env (veja .env.example)}
+      AURORA_MONGODB_DATABASE: aurora
+      AURORA_MONGO_APP_USER: aurora_app
+      AURORA_MONGO_APP_PASSWORD: ${AURORA_MONGO_APP_PASSWORD:?defina AURORA_MONGO_APP_PASSWORD no .env (veja .env.example)}
+    volumes:
+      # Volume do Docker por padrão: o Mongo não funciona numa pasta do Windows (/mnt/c).
+      # Para uma pasta Linux, defina AURORA_MONGO_DATA=/caminho/absoluto no .env.
+      - ${AURORA_MONGO_DATA:-aurora-mongo-data}:/data/db
+      - ./infra/mongo/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      # Só nesta máquina, para ferramentas (Compass, mongosh) e testes de integração.
+      - "127.0.0.1:27017:27017"
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "db.adminCommand('ping').ok"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  chroma:
+    image: chromadb/chroma:1.5.9
+    volumes:
+      - ${AURORA_CHROMA_DATA:-aurora-chroma-data}:/data
+    ports:
+      - "127.0.0.1:8001:8000"
+    # Sem healthcheck: a imagem não traz curl/wget/python. O backend espera o Chroma
+    # na subida (connect_chroma tenta por ~30 s).
+
   backend:
     build:
       context: ./src/backend
@@ -7,8 +48,17 @@ services:
     env_file:
       - path: ./src/backend/.env
         required: false
+    environment:
+      AURORA_MONGODB_URI: mongodb://aurora_app:${AURORA_MONGO_APP_PASSWORD:?defina AURORA_MONGO_APP_PASSWORD no .env}@mongo:27017/aurora?authSource=aurora
+      AURORA_MONGODB_DATABASE: aurora
+      AURORA_CHROMA_URL: http://chroma:8000
     ports:
       - "127.0.0.1:8000:8000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      chroma:
+        condition: service_started
     healthcheck:
       test:
         - CMD
@@ -18,7 +68,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      # Carregar o modelo de embeddings leva ~10 s localmente; folga para máquinas lentas.
+      start_period: 60s
 
   frontend:
     build:
@@ -40,3 +91,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 5s
+
+volumes:
+  aurora-mongo-data:
+  aurora-chroma-data:

@@ -1,0 +1,92 @@
+name: Integration tests (Mongo, Chroma, embedding model)
+
+# Testes marcados com `integration`: Mongo e Chroma reais como serviços e o modelo
+# multilingual-e5-small baixado na revisão fixada (com cache). Não publica nada.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - develop
+  pull_request:
+    branches:
+      - develop
+      - release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurora-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongo:
+        image: mongo:9.0.9
+        env:
+          MONGO_INITDB_ROOT_USERNAME: root
+          MONGO_INITDB_ROOT_PASSWORD: ci-only-root-password
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval \"db.adminCommand('ping').ok\""
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      chroma:
+        # Sem health-cmd: a imagem não tem curl/wget; os testes esperam o servidor.
+        image: chromadb/chroma:1.5.9
+        ports:
+          - 8000:8000
+    env:
+      AURORA_REQUIRE_INTEGRATION: "1"
+      AURORA_TEST_MONGODB_URI: mongodb://root:ci-only-root-password@localhost:27017/?authSource=admin
+      AURORA_TEST_CHROMA_URL: http://localhost:8000
+      AURORA_TEST_EMBEDDING_MODEL_DIR: ${{ github.workspace }}/.models/multilingual-e5-small
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        working-directory: src/backend
+        run: uv sync --locked --all-groups
+
+      - name: Read pinned embedding model revision
+        id: model
+        working-directory: src/backend
+        run: |
+          revision=$(uv run python -c "from aurora_backend.contexts.conversation.services.embedding_model.local_e5 import MODEL_REVISION; print(MODEL_REVISION)")
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      - name: Cache embedding model
+        uses: actions/cache@v4
+        with:
+          path: .models/multilingual-e5-small
+          key: e5-small-${{ steps.model.outputs.revision }}
+
+      - name: Download embedding model (cache miss only)
+        working-directory: src/backend
+        run: |
+          if [ ! -f "$AURORA_TEST_EMBEDDING_MODEL_DIR/onnx/model.onnx" ]; then
+            uv run python scripts/download_embedding_model.py "$AURORA_TEST_EMBEDDING_MODEL_DIR"
+          fi
+
+      - name: Run integration tests (offline model)
+        working-directory: src/backend
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: uv run pytest -m integration -rs
+
+      - name: Validate local docker compose file
+        env:
+          AURORA_MONGO_ROOT_PASSWORD: compose-config-check
+          AURORA_MONGO_APP_PASSWORD: compose-config-check
+        run: docker compose -f docker-compose.yml config --quiet
