@@ -68,8 +68,10 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      # Carregar o modelo de embeddings leva ~10 s localmente; folga para máquinas lentas.
-      start_period: 60s
+      # Carregar o modelo de embeddings leva ~10 s localmente. Na primeira subida com o
+      # banco vazio, a importação da base (G3/T7) vetoriza 165 partes: ~32 s localmente.
+      # Folga para máquinas lentas.
+      start_period: 180s
 
   frontend:
     build:

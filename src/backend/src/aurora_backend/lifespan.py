@@ -8,6 +8,13 @@
   fica em `app.state.access_service`.
 - **Busca vetorial:** ligada por AURORA_CHROMA_URL. Carrega o modelo de embeddings do
   disco, gera um vetor de aquecimento (O-08) e conecta ao Chroma.
+- **Gestão da base (G3):** só com a busca vetorial ligada. Documentos no Mongo (ou em
+  memória, sem Mongo), fila de processamento iniciada (retoma o que ficou em
+  `processing`), `app.state.document_management` e `app.state.version_publisher`. Sem
+  busca vetorial, as rotas de documentos e versões respondem 503.
+- **Importação inicial (G3/T7):** com a gestão ligada e nenhuma versão no banco, a base
+  empacotada (v0.03) é importada e publicada como demonstração, uma vez só.
+  AURORA_KB_SEED=0 desliga.
 
 Sem as variáveis, Mongo e busca vetorial não são abertos e o app sobe como antes.
 Com elas, qualquer falha impede a subida (fail-fast): o `healthcheck` só passa depois
@@ -47,6 +54,25 @@ from aurora_backend.contexts.conversation.services.embedding_model import (
     EmbeddingSettings,
     create_embedding_model,
 )
+from aurora_backend.contexts.knowledge_admin.services.documents.management import (
+    DocumentManagement,
+)
+from aurora_backend.contexts.knowledge_admin.services.documents.memory_repository import (
+    InMemoryDocumentFiles,
+    InMemoryDocumentRepository,
+)
+from aurora_backend.contexts.knowledge_admin.services.documents.mongo_repository import (
+    MongoDocumentFiles,
+    MongoDocumentRepository,
+)
+from aurora_backend.contexts.knowledge_admin.services.processing.queue import ProcessingQueue
+from aurora_backend.contexts.knowledge_admin.services.processing.service import (
+    DocumentProcessor,
+    Extract,
+    extract_in_child,
+)
+from aurora_backend.contexts.knowledge_admin.services.versions.seed import import_base_once
+from aurora_backend.contexts.knowledge_admin.services.versions.service import VersionPublisher
 from aurora_backend.shared.persistence.mongo import (
     MongoConnection,
     MongoSettings,
@@ -92,7 +118,18 @@ def infrastructure_lifespan(
     open_access: Callable[
         [MongoConnection | None], Awaitable[AccessRepository]
     ] = open_access_repository,
+    extract: Extract = extract_in_child,
+    seed_base: bool | None = None,
 ) -> Lifespan:
+    """`seed_base=None` lê AURORA_KB_SEED (padrão: ligada)."""
+    if seed_base is None:
+        seed_base = os.environ.get("AURORA_KB_SEED", "1").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+            "off",
+        }
+
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         _clear_state(application)
@@ -142,9 +179,46 @@ def infrastructure_lifespan(
                     vector_search.embedding_model.model,
                     vector_search.embedding_model.revision[:12],
                 )
+                management = _document_management(
+                    mongo, vector_search, application.state.access_service, extract
+                )
+                publisher = VersionPublisher(
+                    management.repository,
+                    vector_search.index,
+                    vector_search.embedding_model,
+                    application.state.access_service.audit,
+                )
+                if seed_base:
+                    await import_base_once(management.processor, publisher)
+                resumed = await management.queue.start()
+                stack.push_async_callback(management.queue.stop)
+                application.state.document_management = management
+                application.state.version_publisher = publisher
+                logger.info("aurora.documents: gestão da base ligada (%d retomados)", resumed)
             yield
 
     return lifespan
+
+
+def _document_management(
+    mongo: MongoConnection | None,
+    vector_search: VectorSearch,
+    access_service: AccessService,
+    extract: Extract,
+) -> DocumentManagement:
+    if mongo is not None:
+        repository: MongoDocumentRepository | InMemoryDocumentRepository = MongoDocumentRepository(
+            mongo.database
+        )
+        files: MongoDocumentFiles | InMemoryDocumentFiles = MongoDocumentFiles(mongo.database)
+    else:
+        repository, files = InMemoryDocumentRepository(), InMemoryDocumentFiles()
+    processor = DocumentProcessor(
+        repository, files, vector_search.embedding_model, vector_search.index, extract=extract
+    )
+    return DocumentManagement(
+        repository, files, processor, ProcessingQueue(processor), access_service.audit
+    )
 
 
 def _clear_state(application: FastAPI) -> None:
@@ -152,3 +226,5 @@ def _clear_state(application: FastAPI) -> None:
     application.state.access_repository = None
     application.state.access_service = None
     application.state.vector_search = None
+    application.state.document_management = None
+    application.state.version_publisher = None

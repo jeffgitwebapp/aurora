@@ -13,9 +13,9 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "aurora_backend"
 PROJECT = "aurora-backend"
-# Exceções conscientes: módulos usados só em desenvolvimento (script de snapshot e testes).
-INGESTION = "contexts/conversation/services/knowledge_base/ingestion.py"
-DEV_ONLY_IMPORTS = {"yaml": {INGESTION}}
+# Exceções conscientes: módulos usados só em desenvolvimento. Vazio desde a G3/T2, quando o
+# leitor do Markdown no formato Aurora (PyYAML) passou a ser usado no envio de documentos.
+DEV_ONLY_IMPORTS: dict[str, set[str]] = {}
 
 
 def _canonical(name: str) -> str:
@@ -88,14 +88,5 @@ def test_guard_detects_dev_only_packages() -> None:
     assert "ruff" not in allowed
     # httpx passou a ser de produção com o chromadb-client (G1/T3), que o usa por baixo.
     assert "httpx" in allowed
-
-
-def test_dev_only_ingestion_is_never_imported_by_the_application() -> None:
-    importers = [
-        path.relative_to(SRC).as_posix()
-        for path in SRC.rglob("*.py")
-        if path.relative_to(SRC).as_posix() != INGESTION
-        and "knowledge_base.ingestion" in path.read_text(encoding="utf-8")
-    ]
-
-    assert importers == []
+    # Envio de documentos (G3/T2): Markdown Aurora, PDF e Word.
+    assert {"pyyaml", "pypdf", "python-docx"} <= allowed

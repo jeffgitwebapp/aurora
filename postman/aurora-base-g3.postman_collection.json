@@ -1,0 +1,598 @@
+{
+  "info": {
+    "_postman_id": "0a7479eb-0885-59ca-abcf-97081b7fb773",
+    "name": "Aurora — Gestão da base (G3)",
+    "description": "Documentos da base RAG (envio, edição, remoção, reprocessamento, download), revisão e publicação de versões. Use antes 'Entrar (equipe)' da coleção da G2 ou o pedido abaixo; o token fica em staffToken. Leitura: manage_documents, review_documents ou publish_documents; envio/edição/remoção: manage_documents; revisão: review_documents; versões: publish_documents. Sem a busca vetorial ligada, tudo responde 503. Na primeira subida, a base v0.03 já aparece importada como versão de demonstração.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:5173"
+    },
+    {
+      "key": "staffLogin",
+      "value": "jjs@cesar.school"
+    },
+    {
+      "key": "staffPassword",
+      "value": ""
+    },
+    {
+      "key": "staffToken",
+      "value": ""
+    },
+    {
+      "key": "sourceId",
+      "value": "guia-atendimento-teste"
+    },
+    {
+      "key": "documentId",
+      "value": ""
+    },
+    {
+      "key": "revision",
+      "value": "1"
+    },
+    {
+      "key": "versionId",
+      "value": "v0.03"
+    }
+  ],
+  "item": [
+    {
+      "name": "Sessão",
+      "item": [
+        {
+          "name": "Entrar (equipe)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/access/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "access",
+                "login"
+              ]
+            },
+            "description": "Senha já trocada (a sessão provisória não acessa a gestão).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"{{staffLogin}}\",\n  \"password\": \"{{staffPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code < 300) { pm.collectionVariables.set('staffToken', pm.response.json().token); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Documentos",
+      "item": [
+        {
+          "name": "Listar documentos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents?include_removed=false",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents"
+              ],
+              "query": [
+                {
+                  "key": "include_removed",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "Sem os removidos. include_removed=true mostra todos.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Enviar documento",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents"
+              ]
+            },
+            "description": "multipart: arquivo (PDF, .docx, TXT ou .md, até 20 MB; tipo conferido pelo conteúdo) e metadados. Responde 201 com state=processing; acompanhe no detalhe até draft ou failed. Markdown no formato Aurora: o id do cabeçalho deve ser igual a source_id.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "source_id",
+                  "value": "{{sourceId}}",
+                  "type": "text",
+                  "description": "Id estável da fonte: minúsculas sem acento, números e hífen (2 a 80)."
+                },
+                {
+                  "key": "title",
+                  "value": "Guia de atendimento",
+                  "type": "text"
+                },
+                {
+                  "key": "document_type",
+                  "value": "guia-oficial",
+                  "type": "text",
+                  "description": "legislacao, jurisprudencia, guia-oficial, guia-sociedade-civil, dados, literatura-cientifica, referencia-tecnica-profissional, norma-tecnica-profissional"
+                },
+                {
+                  "key": "publisher",
+                  "value": "Ministério das Mulheres",
+                  "type": "text"
+                },
+                {
+                  "key": "year",
+                  "value": "2025",
+                  "type": "text"
+                },
+                {
+                  "key": "url",
+                  "value": "https://www.gov.br/mulheres",
+                  "type": "text"
+                },
+                {
+                  "key": "document_version",
+                  "value": "Edição 2025",
+                  "type": "text"
+                },
+                {
+                  "key": "internal",
+                  "value": "false",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) { const d = pm.response.json(); pm.collectionVariables.set('documentId', d.id); pm.collectionVariables.set('revision', String(d.revision)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Detalhe com trechos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents/{{documentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents",
+                "{{documentId}}"
+              ]
+            },
+            "description": "Documento e trechos do rascunho (texto citável, seção, localizador). Guarda a revision para a revisão.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) { pm.collectionVariables.set('revision', String(pm.response.json().document.revision)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Editar metadados",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents/{{documentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents",
+                "{{documentId}}"
+              ]
+            },
+            "description": "multipart; mande só o que muda (pode incluir file). Mudou algo → revision + 1, revisão volta a pending e o documento é reprocessado.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "title",
+                  "value": "Guia de atendimento (revisado)",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Baixar original",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents/{{documentId}}/file",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents",
+                "{{documentId}}",
+                "file"
+              ]
+            },
+            "description": "Arquivo enviado, como anexo. Registrado na auditoria.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reprocessar (só com falha)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents/{{documentId}}/reprocess",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents",
+                "{{documentId}}",
+                "reprocess"
+              ]
+            },
+            "description": "409 se o documento não está com falha.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Remover",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents/{{documentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents",
+                "{{documentId}}"
+              ]
+            },
+            "description": "Marca removed e tira do rascunho; versões publicadas não mudam; o original fica.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Revisão (review_documents)",
+      "item": [
+        {
+          "name": "Aprovar",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents/{{documentId}}/review",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents",
+                "{{documentId}}",
+                "review"
+              ]
+            },
+            "description": "Só documento em draft e na revision aberta (senão 409).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"approved\",\n  \"revision\": \"{{revision}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Pedir alterações",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/documents/{{documentId}}/review",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "documents",
+                "{{documentId}}",
+                "review"
+              ]
+            },
+            "description": "Exige observação (vai para o documento, não para a auditoria).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"changes_requested\",\n  \"revision\": \"{{revision}}\",\n  \"note\": \"Trocar a URL pela página oficial.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Versões (publish_documents)",
+      "item": [
+        {
+          "name": "Listar versões e situação do rascunho",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/versions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "versions"
+              ]
+            },
+            "description": "Versões guardadas, a ativa e o que impede a publicação.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Publicar rascunho",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/versions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "versions"
+              ]
+            },
+            "description": "Todos os documentos processados e aprovados → versão nova ativa (201). Senão 409 com {message, blockers}.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('versionId', pm.response.json().id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ativar versão",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/versions/{{versionId}}/activate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "versions",
+                "{{versionId}}",
+                "activate"
+              ]
+            },
+            "description": "Volta para uma versão guardada (mesmo modelo de vetores).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

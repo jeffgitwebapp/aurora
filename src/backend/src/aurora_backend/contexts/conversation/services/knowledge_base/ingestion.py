@@ -1,6 +1,8 @@
-"""Ingestão estrita da base Markdown em snapshot (uso em desenvolvimento e testes).
+"""Ingestão estrita da base Markdown no formato Aurora.
 
-Depende de PyYAML (grupo dev); o app em produção lê apenas o snapshot JSON.
+Usada pelo script do snapshot e, desde a G3/T2, pelo envio de documentos `.md` no
+formato Aurora (`parse_markdown_text`). PyYAML é dependência de produção e o cabeçalho
+é lido só com `yaml.safe_load`.
 """
 
 import re
@@ -34,16 +36,42 @@ class KnowledgeIngestionError(ValueError):
     """A base não está no formato esperado; nada é ingerido pela metade."""
 
 
+def build_latest_sources(root: Path) -> dict[str, Any]:
+    return build_sources(latest_base_dir(root))
+
+
+def build_sources(base_dir: Path) -> dict[str, Any]:
+    """Os Markdown originais da base, para a importação inicial no Mongo (G3/T7).
+
+    A pasta `docs/` não entra na imagem do backend; este pacote vai junto do snapshot.
+    """
+    files = [
+        {
+            "path": relative.as_posix(),
+            "text": path.read_text(encoding="utf-8").replace("\r\n", "\n"),
+        }
+        for path, relative in _base_files(base_dir)
+    ]
+    return {"kb_version": base_dir.name, "source_hash": source_hash(base_dir), "files": files}
+
+
+def _base_files(base_dir: Path) -> list[tuple[Path, Path]]:
+    found = []
+    for path in sorted(base_dir.rglob("*.md"), key=lambda item: item.as_posix()):
+        relative = path.relative_to(base_dir)
+        if path.name in EXCLUDED_FILES or EXCLUDED_DIRS & set(relative.parts):
+            continue
+        found.append((path, relative))
+    return found
+
+
 def build_latest_snapshot(root: Path) -> KnowledgeBaseSnapshot:
     return build_snapshot(latest_base_dir(root))
 
 
 def build_snapshot(base_dir: Path) -> KnowledgeBaseSnapshot:
     chunks: list[KnowledgeChunk] = []
-    for path in sorted(base_dir.rglob("*.md"), key=lambda item: item.as_posix()):
-        relative = path.relative_to(base_dir)
-        if path.name in EXCLUDED_FILES or EXCLUDED_DIRS & set(relative.parts):
-            continue
+    for path, relative in _base_files(base_dir):
         chunks.extend(_parse_document(path, relative.as_posix()))
     ids = [chunk.id for chunk in chunks]
     duplicated = sorted({chunk_id for chunk_id in ids if ids.count(chunk_id) > 1})
@@ -59,7 +87,18 @@ def build_snapshot(base_dir: Path) -> KnowledgeBaseSnapshot:
 
 
 def _parse_document(path: Path, relative: str) -> list[KnowledgeChunk]:
-    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    return parse_markdown_text(path.read_text(encoding="utf-8"), relative)[1]
+
+
+def is_aurora_markdown(text: str) -> bool:
+    """Cabeçalho YAML e pelo menos um marcador `<!-- chunk: id -->`."""
+    normalized = text.replace("\r\n", "\n").lstrip("\ufeff")
+    return normalized.startswith("---\n") and CHUNK_MARKER.search(normalized) is not None
+
+
+def parse_markdown_text(text: str, relative: str) -> tuple[dict[str, Any], list[KnowledgeChunk]]:
+    """Cabeçalho e trechos de um Markdown no formato Aurora; formato errado → erro."""
+    text = text.replace("\r\n", "\n").lstrip("\ufeff")
     front, body = _split_front_matter(text, relative)
     doc_id = _required(front, "id", relative)
     title = _required(front, "titulo", relative)
@@ -81,10 +120,13 @@ def _parse_document(path: Path, relative: str) -> list[KnowledgeChunk]:
         "status": status,
         "internal": internal,
     }
-    return [
+    chunks = [
         _build_chunk(chunk_id, section, lines, document, relative)
         for chunk_id, section, lines in _split_chunks(body)
     ]
+    if not chunks:
+        raise KnowledgeIngestionError(f"{relative}: nenhum trecho marcado")
+    return front, chunks
 
 
 def _split_front_matter(text: str, relative: str) -> tuple[dict[str, Any], str]:

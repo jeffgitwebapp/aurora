@@ -94,13 +94,13 @@ def test_index_plan_matches_the_collections_of_the_plan() -> None:
         "reporter_records",
         "documents",
         "chunks",
-        "kb_versions",
         "audit_log",
     }
     assert by_name["users_login_unique"].unique
     assert by_name["permissions_login_unique"].unique
-    assert by_name["kb_versions_single_active"].unique
-    assert by_name["kb_versions_single_active"].partial_filter == {"active": True}
+    assert by_name["documents_source_id_unique"].unique
+    # A versão ativa é um ponteiro único (`kb_state`), não um índice parcial (G3/T1).
+    assert "kb_versions_single_active" not in by_name
 
 
 class RecordingCollection:
@@ -127,8 +127,10 @@ def test_ensure_indexes_creates_every_index_with_fixed_names() -> None:
     created = asyncio.run(ensure_indexes(database))  # type: ignore[arg-type]
 
     assert created == tuple(spec.name for spec in INDEXES)
-    active = next(call for call in database.calls if call[2]["name"].endswith("single_active"))
-    assert active[2]["partialFilterExpression"] == {"active": True}
+    source = next(
+        call for call in database.calls if call[2]["name"] == "documents_source_id_unique"
+    )
+    assert source[2]["unique"] is True
 
 
 # --- subida e desligamento do app ----------------------------------------------------
@@ -224,11 +226,9 @@ def test_real_mongo_indexes_are_idempotent_and_enforce_rules() -> None:
             with pytest.raises(DuplicateKeyError):
                 await database.users.insert_one({"login": "jjs@cesar.school"})
 
-            await database.kb_versions.insert_one({"_id": "v0.03", "active": True})
-            await database.kb_versions.insert_one({"_id": "v0.02", "active": False})
-            await database.kb_versions.insert_one({"_id": "v0.01", "active": False})
+            await database.documents.insert_one({"source_id": "lei-14188-2021"})
             with pytest.raises(DuplicateKeyError):
-                await database.kb_versions.insert_one({"_id": "v0.04", "active": True})
+                await database.documents.insert_one({"source_id": "lei-14188-2021"})
 
             return {
                 name: await database[name].index_information()

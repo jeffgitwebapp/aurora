@@ -9,6 +9,7 @@ from aurora_backend.contexts.conversation.services.knowledge_base.ingestion impo
     KnowledgeIngestionError,
     build_latest_snapshot,
     build_snapshot,
+    build_sources,
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.models import (
     CitableKind,
@@ -16,6 +17,7 @@ from aurora_backend.contexts.conversation.services.knowledge_base.models import 
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.repository import (
     SNAPSHOT_PATH,
+    SOURCES_PATH,
     KnowledgeBaseRepository,
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.versioning import (
@@ -185,6 +187,9 @@ def test_snapshot_matches_latest_base() -> None:
     assert stored["kb_version"] == latest.name
     assert stored["source_hash"] == source_hash(latest)
     assert stored == json.loads(json.dumps(build_snapshot(latest).to_dict()))
+    sources = json.loads(SOURCES_PATH.read_text(encoding="utf-8"))
+    assert sources == json.loads(json.dumps(build_sources(latest)))
+    assert len(sources["files"]) == len({chunk["doc_id"] for chunk in stored["chunks"]})
 
 
 def test_repository_separates_searchable_and_internal_chunks() -> None:

@@ -46,7 +46,10 @@ def test_app_exposes_vector_search_while_running(caplog: pytest.LogCaptureFixtur
     async def load() -> VectorSearch:
         return search
 
-    app = create_app(lifespan=infrastructure_lifespan(lambda: None, load_vector_search=load))
+    # O modelo aqui não vetoriza: a importação inicial (G3/T7) tem testes próprios.
+    app = create_app(
+        lifespan=infrastructure_lifespan(lambda: None, load_vector_search=load, seed_base=False)
+    )
     with caplog.at_level(logging.INFO, logger="uvicorn.error.aurora"), TestClient(app):
         assert app.state.vector_search is search
         assert app.state.mongo is None

@@ -10,6 +10,8 @@ from aurora_backend.contexts.conversation.services.knowledge_base.models import 
 )
 
 SNAPSHOT_PATH = Path(__file__).resolve().parent / "data" / "knowledge_base.json"
+# Markdown originais da mesma versão, para a importação inicial no Mongo (G3/T7).
+SOURCES_PATH = Path(__file__).resolve().parent / "data" / "knowledge_base_sources.json"
 
 
 class KnowledgeBaseRepository:

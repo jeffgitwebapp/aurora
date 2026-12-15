@@ -1,4 +1,5 @@
-"""Relê a versão vigente da base (maior docs/aurora-base-rag/vX.YY) e regenera o snapshot.
+"""Relê a versão vigente da base (maior docs/aurora-base-rag/vX.YY) e regenera o snapshot
+e o pacote dos Markdown originais (importação inicial no Mongo, G3/T7).
 
 Uso (em src/backend):  uv run python scripts/build_knowledge_snapshot.py
 Rodar sempre que a base mudar ou uma nova versão for adicionada; a CI falha se o
@@ -10,9 +11,11 @@ from pathlib import Path
 
 from aurora_backend.contexts.conversation.services.knowledge_base.ingestion import (
     build_latest_snapshot,
+    build_latest_sources,
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.repository import (
     SNAPSHOT_PATH,
+    SOURCES_PATH,
 )
 
 BASE_ROOT = Path(__file__).resolve().parents[3] / "docs" / "aurora-base-rag"
@@ -23,6 +26,11 @@ def main() -> None:
     SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
     SNAPSHOT_PATH.write_text(
         json.dumps(snapshot.to_dict(), ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    SOURCES_PATH.write_text(
+        json.dumps(build_latest_sources(BASE_ROOT), ensure_ascii=False, indent=1) + "\n",
         encoding="utf-8",
         newline="\n",
     )

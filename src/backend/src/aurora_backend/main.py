@@ -29,6 +29,7 @@ from aurora_backend.contexts.conversation.services.guardrail.service import Guar
 from aurora_backend.contexts.conversation.services.knowledge.port import KnowledgeRetriever
 from aurora_backend.contexts.conversation.services.triage.port import TriageEvaluator
 from aurora_backend.contexts.conversation.services.triage.service import TriageService
+from aurora_backend.contexts.knowledge_admin import features as knowledge_admin_features
 from aurora_backend.contexts.learning.services.modules.port import ModuleCatalog
 from aurora_backend.contexts.learning.services.modules.service import ModuleCatalogService
 from aurora_backend.contexts.learning.services.safety_guide.port import SafetyGuide
@@ -116,6 +117,8 @@ def create_app(
     ):
         application.include_router(router)
     for router in access.create_routers():
+        application.include_router(router)
+    for router in knowledge_admin_features.create_routers():
         application.include_router(router)
     return application
 

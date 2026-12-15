@@ -49,19 +49,14 @@ INDEXES: tuple[IndexSpec, ...] = (
         "reporter_records_user_kind",
         (("user_id", ASCENDING), ("kind", ASCENDING)),
     ),
-    IndexSpec("documents", "documents_source_id", (("source_id", ASCENDING),)),
+    # O `source_id` é o id estável da fonte (ex.: `lei-14188-2021`): único (G3/T1).
+    IndexSpec("documents", "documents_source_id_unique", (("source_id", ASCENDING),), unique=True),
     IndexSpec("documents", "documents_state", (("state", ASCENDING),)),
     IndexSpec("chunks", "chunks_kb_version", (("kb_version", ASCENDING),)),
     IndexSpec("chunks", "chunks_document_id", (("document_id", ASCENDING),)),
     IndexSpec("chunks", "chunks_content_hash", (("content_hash", ASCENDING),)),
-    # Só uma versão ativa por vez: índice único parcial sobre `active: true`.
-    IndexSpec(
-        "kb_versions",
-        "kb_versions_single_active",
-        (("active", ASCENDING),),
-        unique=True,
-        partial_filter={"active": True},
-    ),
+    # A versão ativa é o ponteiro `kb_state/active`, trocado com uma escrita só (G3/T1);
+    # o índice parcial `kb_versions_single_active` da G1 saiu com essa mudança.
     IndexSpec("audit_log", "audit_log_at", (("at", DESCENDING),)),
 )
 

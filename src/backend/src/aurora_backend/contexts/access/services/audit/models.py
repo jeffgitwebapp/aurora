@@ -33,6 +33,16 @@ class AuditAction(StrEnum):
     PASSWORD_RESET = "password_reset"
     PROFILE_CREATED = "profile_created"
     PROFILE_UPDATED = "profile_updated"
+    # Gestão da base (G3): só ids, campos alterados e estados, nunca texto do documento.
+    DOCUMENT_UPLOADED = "document_uploaded"
+    DOCUMENT_UPDATED = "document_updated"
+    DOCUMENT_REMOVED = "document_removed"
+    DOCUMENT_REPROCESSED = "document_reprocessed"
+    DOCUMENT_DOWNLOADED = "document_downloaded"
+    DOCUMENT_REVIEWED = "document_reviewed"
+    VERSION_PUBLISHED = "version_published"
+    VERSION_ACTIVATED = "version_activated"
+    VERSION_DELETED = "version_deleted"
 
 
 DetailValue = str | int | bool | None | tuple[str, ...]
