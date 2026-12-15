@@ -44,6 +44,7 @@ Prompt sugerido para o Claude Code:
 | GU-06 | **Relatora:** o cadastro por apelido continua como é (sem e-mail, RNF01) e recebe o perfil `reporter` automaticamente. Diário, plano de segurança e conversas salvas continuam **cifrados com a chave derivada da senha**, agora guardados no Mongo em vez da memória do processo. |
 | GU-07 | **MongoDB** no compose, banco `aurora`, nomes em inglês, dados em pasta do host (bind mount) com scripts de backup e restauração para levar a outra máquina. |
 | GU-08 | **Documentos** em PDF, Word (`.docx`), TXT e Markdown, com texto extraído, dividido em trechos e transformado em vetores. A base atual de `docs/aurora-base-rag` é importada como carga inicial, mantendo os ids. |
+| GU-09 | **Mongo + Chroma com `intfloat/multilingual-e5-small`** (resolve GD-02, 15/12/2026). O MongoDB Community guarda usuários, permissões, documentos, trechos, versões e auditoria; o **ChromaDB** guarda os vetores. Os vetores são gerados **localmente, no backend**, sem API nem custo, e o texto da usuária não sai do servidor para a busca. A usuária sugeriu `sentence-transformers` + `chromadb` com `paraphrase-multilingual-MiniLM-L12-v2`; o modelo foi trocado pelo `multilingual-e5-small` porque o MiniLM lê só 128 tokens e cortaria os trechos da base. A usuária aprovou seguir com as otimizações da seção 5.8. |
 
 ---
 
@@ -81,17 +82,17 @@ Continuam valendo sem mudança: **R-04** (triagem antes de conteúdo, determiní
 
 | # | Ponto | Conclusão |
 |---|---|---|
-| V-01 | **Busca vetorial no Mongo instalado na própria máquina.** O `$vectorSearch` depende do processo `mongot`, que não vem no `mongod` comum. | Duas opções: (a) imagem **`mongodb/mongodb-atlas-local`**, que já traz `mongod` + `mongot` num container; a MongoDB a indica para desenvolvimento e teste, o que atende a fase de demonstração; (b) **Community Edition 8.2+** com `mongot` em container separado (era prévia pública no fim de 2025; conferir o estado atual na G1). Recomendação: (a) agora, com a troca para (b) registrada como ponto de atenção antes de uso real. **Decisão aberta GD-02.** |
-| V-02 | **Memória da EC2.** `mongod` + `mongot` + backend + nginx. | Estimar ~4 GB de RAM no total; uma instância com 1 GB não comporta. **Decisão aberta GD-01** (tipo da instância). |
-| V-03 | **Vetores (embeddings).** A Anthropic não oferece modelo de embeddings. | Porta nova **`EmbeddingModel`**, no mesmo padrão da `LanguageModel`, com o adaptador **Gemini `gemini-embedding-001`** como padrão (já há `google-genai`; os textos da base são públicos, compatíveis com o plano gratuito) e **Voyage AI** como opção futura. O modelo e a dimensão ficam gravados na versão da base: trocar de modelo exige revetorizar e publicar uma versão nova. **Decisão aberta GD-02.** |
-| V-04 | **Qualidade da recuperação.** Trocar o BM25 por busca só vetorial pode piorar termos jurídicos exatos ("art. 147-B"). | **Busca híbrida:** `$vectorSearch` + BM25 (o atual, sobre os trechos da versão ativa) unidos por *reciprocal rank fusion* → até 30 candidatos → o **seletor por LLM** que já existe (D-12) escolhe até 5 ou nenhum. As garantias de `no_source`, guardrail e citação ficam iguais. Medir com o dataset de `evals/v1_2` antes de ligar (G4). |
+| V-01 | **Banco vetorial.** A busca vetorial do próprio Mongo (`$vectorSearch`) exige o processo `mongot` (imagem `atlas-local`, indicada só para desenvolvimento, ou Community 8.2+ em prévia). | **Resolvido (GU-09):** MongoDB **Community** comum, suportado em produção, para os dados, e **ChromaDB** em container próprio para os vetores. O Chroma é um **índice derivado**: tudo o que ele guarda pode ser reconstruído a partir dos trechos no Mongo (`scripts/rebuild_vector_index.py`), então o backup que importa é o do Mongo. |
+| V-02 | **Memória da EC2.** `mongod` + Chroma + backend com o modelo + nginx. | Estimativa: Mongo 0,5–1 GB, Chroma 0,3–0,5 GB, backend com o `multilingual-e5-small` ~0,5–0,8 GB → **~2–3 GB no total**; uma instância com 1 GB não comporta. **Decisão aberta GD-01** (tipo da instância). |
+| V-03 | **Vetores (embeddings).** A Anthropic não oferece modelo de embeddings, e um provedor externo receberia o texto da usuária. | **Resolvido (GU-09):** modelo local **`intfloat/multilingual-e5-small`** (384 dimensões, 512 tokens, português, CPU), atrás de uma porta nova **`EmbeddingModel`** no mesmo padrão da `LanguageModel`. O modelo, a revisão e a dimensão ficam gravados na versão da base: trocar de modelo exige revetorizar e publicar uma versão nova. Otimizações na seção 5.8. |
+| V-04 | **Qualidade da recuperação.** Trocar o BM25 por busca só vetorial pode piorar termos jurídicos exatos ("art. 147-B"). | **Busca híbrida:** busca vetorial no Chroma + BM25 (o atual, sobre os trechos da versão ativa) unidos por *reciprocal rank fusion* → até 30 candidatos → o **seletor por LLM** que já existe (D-12) escolhe até 5 ou nenhum. As garantias de `no_source`, guardrail e citação ficam iguais. Medir com o dataset de `evals/v1_2` antes de ligar (G4). |
 | V-05 | **Documentos fora do formato Aurora.** PDF, Word e TXT não têm front matter nem marcadores de trecho, e o RNF04 exige metadados de toda fonte. | O envio traz um **formulário de metadados** obrigatório (título, tipo, órgão/autoria, ano, URL ou referência, versão do documento). O Markdown no formato Aurora continua usando o parser atual (`ingestion.py`), com os metadados vindo do front matter. Para os demais, o texto é dividido por títulos ou páginas em trechos de ~1.000 caracteres com sobreposição. Extração: `pypdf` (PDF com texto; **PDF escaneado sem OCR fica fora**), `python-docx` (`.docx`; o `.doc` antigo fica fora), UTF-8 para TXT. |
 | V-06 | **Citação do texto oficial (R-09).** | Trechos de PDF/Word/TXT são citáveis como "texto da fonte". O tipo informado no formulário define o `citable_kind`; `catalogo` e trechos marcados como internos não são pesquisáveis, como hoje. |
 | V-07 | **Senha padrão `admin` (GU-04).** Enquanto não for trocada, qualquer pessoa que saiba o e-mail pode entrar primeiro e tomar a conta; na EC2 o site está aberto e só em HTTP. | Aceito pela usuária. Mitigações: a variável `AURORA_BOOTSTRAP_ADMIN_PASSWORD` substitui o padrão; a sessão com senha provisória só permite trocar a senha; recomenda-se entrar e trocar logo após o deploy. |
-| V-08 | **HTTP na EC2.** Senhas da equipe e das relatoras passariam pela rede em texto aberto. | Não bloqueia a entrega, mas é **recomendado HTTPS** antes de dados reais (domínio + Elastic IP + certificado, por exemplo um container Caddy). Registrado na G6 como recomendação. |
+| V-08 | **HTTP na EC2.** Senhas da equipe e das relatoras passam pela rede em texto aberto. | **Risco aceito pela usuária para a demonstração (GD-03).** HTTPS (domínio + Elastic IP + certificado, por exemplo um container Caddy) volta a ser avaliado antes de dados reais. |
 | V-09 | **Contas das relatoras passam a persistir.** Antes sumiam ao reiniciar. | Os registros continuam cifrados com a chave derivada da senha: o banco guarda só texto cifrado, sal e hash. As **sessões continuam em memória** do processo, porque a chave de cifra não pode ir para o banco; reiniciar o backend encerra as sessões. Isso exige uma instância única do backend, o que já é o caso. Revisão de LGPD antes de uso real (R-14). |
 | V-10 | **Publicação sem interromper o chat (RNF05).** | Cada publicação cria uma `kb_version` imutável. O ponteiro `active` numa coleção é trocado de forma atômica, e o backend recarrega o índice BM25 em memória quando percebe a troca (consulta periódica de poucos segundos ou aviso na própria requisição de publicação). As consultas em andamento usam a versão anterior até o fim. Reverter = reativar uma versão anterior. |
-| V-11 | **CI e avaliação.** A CI não tem Mongo nem chave de embeddings. | Testes unitários usam adaptadores em memória pelas portas (R-12). Testes de integração com Mongo real ficam marcados e rodam num *service container* da CI (G1). O gate do snapshot e a avaliação `eval-v1-2.yml` continuam sobre a base do repositório. |
+| V-11 | **CI e avaliação.** A CI não tem Mongo nem Chroma e não deve baixar o modelo em todo teste. | Testes unitários usam adaptadores em memória pelas portas (R-12), inclusive um `EmbeddingModel` falso e determinístico. Testes de integração com Mongo, Chroma e o modelo real ficam marcados e rodam com *service containers* da CI, com o modelo em cache (G1). O gate do snapshot e a avaliação `eval-v1-2.yml` continuam sobre a base do repositório. |
 | V-12 | **Upload malicioso.** | Limite de tamanho (20 MB por arquivo), extensão e tipo conferidos pelo conteúdo (assinatura do PDF e do ZIP do `.docx`), sem executar macros, extração com tempo limite, nome do arquivo nunca usado como caminho. O arquivo original fica no GridFS só para auditoria e download por quem tem a flag. |
 
 ---
@@ -103,6 +104,7 @@ Continuam valendo sem mudança: **R-04** (triagem antes de conteúdo, determiní
 ```text
 src/backend/src/aurora_backend/
   shared/persistence/mongo.py          # cliente assíncrono (PyMongo AsyncMongoClient), índices, carga inicial
+  shared/persistence/vector_index.py   # porta VectorIndex + adaptador Chroma (chromadb-client, HTTP) + versão em memória
   contexts/access/                     # NOVO: autenticação da equipe, perfis, permissões, auditoria
     features/login/ logout/ me/ change_password/
     features/manage_users/ manage_profiles/ audit_log/
@@ -117,11 +119,11 @@ src/backend/src/aurora_backend/
     services/chunking/
     services/documents/   (port.py, service.py, mongo_repository.py)
   contexts/conversation/services/
-    embedding_model/      # NOVO: port.py, gemini.py, factory.py (mesmo padrão da language_model)
+    embedding_model/      # NOVO: port.py, local_e5.py (multilingual-e5-small), fake.py (testes)
     knowledge_base/       # ganha a fonte Mongo + busca híbrida, sem mudar a porta KnowledgeRetriever
 ```
 
-O domínio não importa FastAPI, PyMongo nem SDKs: o acesso ao banco fica nos `mongo_repository.py`, atrás de portas, com versões em memória para os testes.
+O domínio não importa FastAPI, PyMongo, Chroma nem bibliotecas de modelo: o acesso ao banco fica nos `mongo_repository.py`, atrás de portas, com versões em memória para os testes.
 
 ### 5.2 Banco `aurora` (coleções e atributos em inglês)
 
@@ -132,10 +134,12 @@ O domínio não importa FastAPI, PyMongo nem SDKs: o acesso ao banco fica nos `m
 | `profiles` | `_id` (`admin`, `curator`, `reviewer`, `reporter`, outros criados pelo admin), `name`, `flags`, `builtin` | — |
 | `reporter_records` | `user_id`, `kind` (`conversation`/`journal`/`safety_plan`/`module_progress`), `record_id`, `nonce`, `ciphertext`, `saved_at`, `message_count` | `user_id` + `kind` |
 | `documents` | `_id`, `source_id` (id estável, ex.: `lei-14188-2021`), `title`, `type`, `publisher`, `year`, `url`, `document_version`, `format` (`pdf`/`docx`/`txt`/`md`), `file_id` (GridFS), `review_status` (`pending`/`approved`), `reviewed_by`, `reviewed_at`, `state` (`draft`/`published`/`removed`), `created_by`, `updated_at` | `source_id` |
-| `chunks` | `_id` (id do trecho, ex.: `lei-14188-2021#sinal-vermelho`), `document_id`, `kb_version`, `heading`, `locator`, `text`, `citable_kind`, `internal`, `embedding` (vetor), `embedding_model` | `kb_version`; índice vetorial `chunks_vector` (filtro por `kb_version`) |
-| `kb_versions` | `_id` (`v0.04`, …), `parent`, `document_ids`, `chunk_count`, `embedding_model`, `embedding_dimensions`, `source_hash`, `published_by`, `published_at`, `active` | `active` (um só `true`) |
+| `chunks` | `_id` (id do trecho, ex.: `lei-14188-2021#sinal-vermelho`), `document_id`, `kb_version`, `heading`, `locator`, `text`, `citable_kind`, `internal`, `content_hash` | `kb_version`; `content_hash` |
+| `kb_versions` | `_id` (`v0.04`, …), `parent`, `document_ids`, `chunk_count`, `embedding_model`, `embedding_revision`, `embedding_dimensions`, `vector_collection` (ex.: `kb_v0_04`), `source_hash`, `published_by`, `published_at`, `active` | `active` (um só `true`) |
 | `audit_log` | `at`, `actor_id`, `action`, `target_type`, `target_id`, `outcome` | `at` |
 | GridFS `document_files` | arquivo original do envio | — |
+
+**Chroma (vetores):** uma coleção por versão publicada (`kb_v0_04`, …), com distância de cosseno; cada item tem o id do trecho, o vetor e só metadados mínimos (`document_id`, `citable_kind`, `internal`). O texto fica no Mongo; o Chroma não é fonte da verdade. Rascunhos ficam numa coleção `kb_draft`.
 
 **Carga inicial (idempotente, na subida e por script):** perfis padrão; usuário e permissão de `jjs@cesar.school` (`admin`, `pending`, senha `admin` ou `AURORA_BOOTSTRAP_ADMIN_PASSWORD`, `must_change_password: true`); se não houver `kb_versions`, importa a maior pasta de `docs/aurora-base-rag` como primeira versão ativa, mantendo os ids dos trechos.
 
@@ -146,7 +150,7 @@ O domínio não importa FastAPI, PyMongo nem SDKs: o acesso ao banco fica nos `m
 | `manage_access` | usuários, perfis e flags | ✓ | | | |
 | `manage_documents` | enviar, editar e remover documentos em rascunho | ✓ | ✓ | | |
 | `review_documents` | mudar `review_status` para `approved` | ✓ | | ✓ | |
-| `publish_documents` | tela de publicação: publicar versão, reativar versão anterior | ✓ | ✓ | | |
+| `publish_documents` | tela de publicação: publicar versão (só com todos os documentos `approved`, GD-04), reativar versão anterior | ✓ | ✓ | | |
 | `view_audit_log` | consultar a auditoria | ✓ | | | |
 | `report` | diário, plano de segurança, conversas salvas, progresso nos módulos | | | | ✓ |
 
@@ -170,8 +174,8 @@ Sessão: token opaco em `Authorization: Bearer`, guardado no front só em memór
 ### 5.5 Recuperação com a base no Mongo
 
 - `AURORA_KB_SOURCE=snapshot|mongo` (padrão `snapshot` até a G4): o motor `base`/`llm` lê o snapshot do repositório ou a versão ativa do Mongo. Os motores `fixtures`, `base` e `llm` (U-07) continuam.
-- Fluxo com `mongo`: triagem → limite de escopo → `$vectorSearch` (filtrado pela versão ativa) + BM25 em memória da mesma versão → fusão → até 30 candidatos → `LanguageModelChunkSelector` → `GroundedAnswerService` → `AnswerGuardrailService`. Sem candidato escolhido → `no_source` sem gerar texto.
-- O texto da mensagem da usuária é vetorizado para a busca (chamada ao provedor de embeddings). Isso entra na mesma regra do LLM: plano gratuito → só dados sintéticos (D-13); falha do provedor → `503` (*fail-closed*).
+- Fluxo com `mongo`: triagem → limite de escopo → vetor da mensagem (modelo local) → busca na coleção do Chroma da versão ativa + BM25 em memória da mesma versão → fusão por *reciprocal rank fusion* → até 30 candidatos → `LanguageModelChunkSelector` → `GroundedAnswerService` → `AnswerGuardrailService`. Sem candidato escolhido → `no_source` sem gerar texto.
+- A mensagem da usuária é vetorizada **no próprio backend**: nada sai do servidor para a busca. Falha do modelo local ou do Chroma → `503` (*fail-closed*). O LLM continua externo, pela porta `LanguageModel` (D-13).
 
 ### 5.6 Frontend
 
@@ -182,10 +186,26 @@ Sessão: token opaco em `Authorization: Bearer`, guardado no front só em memór
 
 ### 5.7 Docker Compose e portabilidade dos dados
 
-- Serviço `mongo` (imagem conforme GD-02) com usuário root por variável (`MONGODB_INITDB_ROOT_USERNAME`/`PASSWORD`) e um usuário da aplicação só com acesso ao banco `aurora`. **Sem porta exposta** em produção; o backend conecta por `AURORA_MONGODB_URI` na rede interna do compose.
+- Serviço `chroma` (imagem oficial `chromadb/chroma`, versão fixada) com persistência em `./data/chroma` (local) e `/opt/aurora/data/chroma` (EC2), **sem porta exposta** e com token de autenticação entre backend e Chroma. Se a pasta se perder, `scripts/rebuild_vector_index.py` reconstrói as coleções a partir do Mongo.
+- Serviço `mongo` (MongoDB Community, versão fixada) com usuário root por variável (`MONGODB_INITDB_ROOT_USERNAME`/`PASSWORD`) e um usuário da aplicação só com acesso ao banco `aurora`. **Sem porta exposta** em produção; o backend conecta por `AURORA_MONGODB_URI` na rede interna do compose.
 - Dados em **bind mount**: `./data/mongo` no ambiente local (no `.gitignore`) e `/opt/aurora/data/mongo` na EC2.
 - Scripts `scripts/mongo-backup.sh` (`mongodump --archive --gzip` para `/opt/aurora/backups`) e `scripts/mongo-restore.sh`. Para migrar de máquina: backup → copiar o arquivo → restore. Também é possível copiar a pasta com o container parado.
-- `backend` com `depends_on: mongo (service_healthy)`.
+- `backend` com `depends_on: mongo, chroma (service_healthy)`.
+
+### 5.8 Otimizações do modelo e do índice vetorial (aprovadas em 15/12/2026)
+
+| # | Otimização | Por quê |
+|---|---|---|
+| O-01 | **Rodar o modelo em ONNX** (`fastembed` ou `onnxruntime` direto) em vez de `sentence-transformers` + PyTorch. Se o `fastembed` não trouxer o `multilingual-e5-small` pronto, registrar o modelo como customizado a partir de uma exportação ONNX publicada (ex.: `Xenova/multilingual-e5-small`) ou exportar com `optimum`. Conferir na G1; se nenhuma opção funcionar, `sentence-transformers` com a roda **só CPU** do PyTorch. | Imagem ~1 GB menor e menos memória; a qualidade do vetor é a mesma. |
+| O-02 | **Modelo embutido na imagem no build**, com a revisão fixada; sem download na subida (`HF_HUB_OFFLINE=1`). | Subida previsível, sem depender da internet nem do Hugging Face em produção. |
+| O-03 | **Prefixos do e5:** `query: ` na mensagem e `passage: ` nos trechos; vetores normalizados e distância de cosseno no Chroma. | É como o modelo foi treinado; sem os prefixos a qualidade cai. |
+| O-04 | **Trechos de até ~1.500 caracteres** (≈ 400 tokens) para caber nos 512 tokens; trechos maiores são divididos com sobreposição, mantendo o id de origem. | Evita o corte silencioso do final do texto. |
+| O-05 | **Inferência fora do laço assíncrono** (`asyncio.to_thread`) e **número de threads limitado** (`AURORA_EMBEDDING_THREADS`). | O chat não trava enquanto um documento é vetorizado. |
+| O-06 | **Vetorização dos documentos em lotes e em segundo plano**: o envio responde na hora com `processing` e o documento passa a `draft` quando os vetores ficam prontos (ou `failed`, com o motivo). | Envio de PDF grande não segura a requisição. |
+| O-07 | **Reaproveitar vetores na publicação:** trechos com o mesmo `content_hash` e o mesmo modelo não são revetorizados; a coleção da nova versão copia os vetores do rascunho. | Publicação rápida mesmo com a base crescendo. |
+| O-08 | **Aquecimento na subida:** o backend carrega o modelo e gera um vetor de teste antes de ficar saudável (o `healthcheck` só passa depois). | A primeira mensagem da usuária não paga o carregamento. |
+| O-09 | **Limpeza de coleções antigas:** manter no Chroma só a versão ativa e as N anteriores (padrão 3), para permitir reverter. | Disco e memória do Chroma não crescem sem limite. |
+| O-10 | **Sem cache das mensagens da usuária** (nem do texto nem do vetor). | R-07: nada do relato persiste, nem em memória além da requisição. |
 
 ---
 
@@ -196,12 +216,12 @@ Sessão: token opaco em `Authorization: Bearer`, guardado no front só em memór
 | Ordem | ID | Fase | Depende de | Status |
 |---:|---|---|---|---|
 | 0 | G0 | Plano e branch | — | **Em andamento** (branch criada; plano escrito, sem commit) |
-| 1 | G1 | Mongo no compose local, volume, cliente e índices, carga inicial, backup/restauração, testes de integração na CI | G0, GD-02 | Não iniciada |
+| 1 | G1 | Mongo e Chroma no compose local, pastas de dados, cliente e índices, carga inicial, porta `EmbeddingModel` com o `multilingual-e5-small` em ONNX (O-01 a O-03, O-08), backup/restauração e reconstrução do índice, testes de integração na CI | G0 | Não iniciada |
 | 2 | G2 | Acesso: login da equipe, troca obrigatória da senha, `permissions`/`profiles`, guardas por flag, gestão de usuários, auditoria; relatora no Mongo com a flag `report` | G1 | Não iniciada |
-| 3 | G3 | Documentos: envio nos 4 formatos com metadados, extração, divisão em trechos, vetores (porta `EmbeddingModel`), edição, remoção, revisão, publicação de versão com troca atômica, reativação, importação da base atual | G2 | Não iniciada |
+| 3 | G3 | Documentos: envio nos 4 formatos com metadados, extração, divisão em trechos, vetores em lotes e em segundo plano (O-04 a O-07, O-09), edição, remoção, revisão, publicação de versão com troca atômica, reativação, importação da base atual | G2 | Não iniciada |
 | 4 | G4 | Chat lendo a versão ativa do Mongo (busca híbrida + seletor), `AURORA_KB_SOURCE`, medição com o dataset de `evals/v1_2` comparada ao BM25 atual | G3 | Não iniciada |
 | 5 | G5 | Front: área `/admin` (entrar, trocar senha, documentos, publicação, acessos, auditoria) com rotas protegidas | G2 (telas de acesso), G3 (telas de documentos) | Não iniciada |
-| 6 | G6 | AWS: compose de produção com `mongo`, `/opt/aurora/data`, variáveis no `backend.env`, workflow; recomendação de HTTPS. **Só com aprovação explícita**, pelo PR `develop → release`; teste humano na AWS | G4, G5, GD-01 | Não iniciada |
+| 6 | G6 | AWS: compose de produção com `mongo` e `chroma`, `/opt/aurora/data`, variáveis no `backend.env`, workflow, medição da memória (GD-01); sem HTTPS por enquanto (GD-03). **Só com aprovação explícita**, pelo PR `develop → release`; teste humano na AWS | G4, G5 | Não iniciada |
 
 ### 6.2 Critério de conclusão
 
@@ -209,10 +229,10 @@ O mesmo do plano do agente (R-13): implementação + testes + commit + publicaç
 
 ### 6.3 Testes previstos por fase
 
-- **G1:** carga inicial idempotente; índices criados; backup e restauração de um banco de teste.
+- **G1:** carga inicial idempotente; índices criados; backup e restauração de um banco de teste; reconstrução do Chroma a partir do Mongo; o modelo local gera vetores de 384 dimensões normalizados, com os prefixos do e5, sem acesso à internet.
 - **G2:** login, bloqueio, senha provisória só permite trocar a senha, `pending → active`; `401`/`403` por rota e por flag; mudança de flag vale na requisição seguinte; último admin protegido; auditoria sem conteúdo; relatora com dados cifrados no banco (o banco não tem texto em claro).
-- **G3:** cada formato com arquivo de exemplo sintético; arquivo inválido ou falso recusado; metadados obrigatórios; documento Aurora mantém os ids; publicação cria versão imutável; troca atômica sob consultas concorrentes; reativação de versão anterior.
-- **G4:** a resposta do chat não muda de contrato; `no_source` sem chamada ao LLM; falha de embeddings → `503`; recall comparado ao BM25 no dataset.
+- **G3:** publicação recusada com qualquer documento não `approved`, com a lista dos pendentes; cada formato com arquivo de exemplo sintético; arquivo inválido ou falso recusado; metadados obrigatórios; documento Aurora mantém os ids; publicação cria versão imutável; troca atômica sob consultas concorrentes; reativação de versão anterior.
+- **G4:** a resposta do chat não muda de contrato; `no_source` sem chamada ao LLM; falha do modelo local ou do Chroma → `503`; recall comparado ao BM25 no dataset; latência da vetorização da mensagem medida na EC2.
 - **G5:** navegação por perfil (admin, curadoria, revisão, relatora, sem permissão), em 320 px e com teclado.
 
 ---
@@ -221,10 +241,10 @@ O mesmo do plano do agente (R-13): implementação + testes + commit + publicaç
 
 | ID | Decisão | Recomendação | Bloqueia | Status |
 |---|---|---|---|---|
-| GD-01 | Tipo e memória da instância EC2 | ≥ 4 GB de RAM para `mongod` + `mongot` + backend + nginx | G6 | Aberta |
-| GD-02 | Imagem do Mongo com busca vetorial e provedor de embeddings | `mongodb/mongodb-atlas-local` na demonstração; `gemini-embedding-001` pela porta `EmbeddingModel` | G1, G3 | Aberta |
-| GD-03 | HTTPS na EC2 (domínio, Elastic IP, certificado) | Recomendado antes de dados reais; não bloqueia a demonstração | — | Aberta |
-| GD-04 | Exigir `approved` para publicar ou só para uso real | Em demonstração, publicar com `pending` marcado como `demo: true` (R-10); exigir `approved` antes de uso real | G3 | Aberta |
+| GD-01 | Tipo e memória da instância EC2 | **Resolvida em 15/12/2026:** a usuária confirmou que a EC2 atende (≥ 3 GB de RAM para Mongo + Chroma + backend com o modelo + nginx). Medir o uso real de memória na G6 | — | Resolvida |
+| GD-02 | Banco vetorial e modelo de embeddings | **Resolvida em 15/12/2026 (GU-09):** MongoDB Community + ChromaDB, com o `intfloat/multilingual-e5-small` rodando localmente no backend e as otimizações da seção 5.8 | — | Resolvida |
+| GD-03 | HTTPS na EC2 (domínio, Elastic IP, certificado) | **Resolvida em 15/12/2026:** sem HTTPS por enquanto, por decisão da usuária. O risco das senhas em HTTP (V-08) fica aceito para a demonstração e volta a ser avaliado antes de dados reais | — | Resolvida (risco aceito) |
+| GD-04 | Exigir `approved` para publicar | **Resolvida em 15/12/2026: publicar exige `approved`.** Uma versão nova só é publicada se **todos** os documentos que ela contém estiverem com `review_status: approved`; senão a publicação é recusada com a lista dos pendentes. Consequência: a base importada do repositório (31 documentos: 29 `pendente`, 1 `rascunho`, 1 `validada`) vira a **versão inicial ativa como está**, em modo demonstração (`demo: true`, R-10), e a primeira publicação pelo painel só passa depois que a revisão aprovar esses documentos ou que eles sejam removidos da nova versão | — | Resolvida |
 
 ---
 
@@ -233,8 +253,11 @@ O mesmo do plano do agente (R-13): implementação + testes + commit + publicaç
 | Risco | Mitigação |
 |---|---|
 | Conta admin tomada antes da troca da senha padrão (V-07) | `AURORA_BOOTSTRAP_ADMIN_PASSWORD` na EC2; trocar a senha logo após o deploy; sessão provisória restrita |
-| Senhas em HTTP na EC2 (V-08) | HTTPS antes de dados reais (GD-03) |
-| Imagem `atlas-local` não indicada para produção (V-01) | Ponto de atenção registrado; migrar para Community + `mongot` antes de uso real |
+| Senhas em HTTP na EC2 (V-08) | Risco aceito na demonstração (GD-03); HTTPS antes de dados reais |
+| Primeira publicação bloqueada pelos documentos importados ainda pendentes (GD-04) | A versão importada segue ativa em demonstração; a tela de publicação lista o que falta aprovar |
+| Mongo e Chroma fora de sincronia (por exemplo, falha no meio de uma publicação) | A versão só fica ativa no Mongo depois que a coleção do Chroma está completa; o Chroma é reconstruível a partir do Mongo |
+| `fastembed` sem suporte pronto ao `multilingual-e5-small` (O-01) | Modelo customizado a partir do ONNX publicado ou exportado; última opção, PyTorch só CPU |
+| Imagem do backend maior e subida mais lenta por causa do modelo | Modelo em ONNX embutido no build (O-01, O-02) e aquecimento antes do `healthcheck` (O-08) |
 | Busca vetorial pior que o BM25 em termos jurídicos (V-04) | Busca híbrida e medição no dataset antes de ligar (G4) |
 | Memória insuficiente na EC2 (V-02) | Confirmar GD-01 antes da G6 |
 | Dados das relatoras agora persistem (V-09) | Cifra com chave derivada da senha; revisão de LGPD antes de uso real (R-14) |
@@ -247,4 +270,6 @@ O mesmo do plano do agente (R-13): implementação + testes + commit + publicaç
 
 | Data | Fase | O que foi feito | Evidência | Responsável |
 |---|---|---|---|---|
-| 15/12/2026 | G0 | Levantamento do estado atual (backend, frontend, base, plano do agente, requisitos, skill). Proposta de escopo apresentada e ajustada pela usuária: login pelo Google descartado (GU-01), perfis e flags (GU-02/GU-03), admin `jjs@cesar.school` com senha padrão `admin` e troca obrigatória (GU-04), MongoDB vetorial no compose com dados portáveis (GU-07), quatro formatos de documento (GU-08), relatora com o cadastro atual (GU-06). Branch `feature/v1.2-gestao-usuarios-documentos` criada a partir da `develop` (`1af5478`); este plano escrito | Este arquivo (sem commit) | Claude Code + usuária |
+| 15/12/2026 | G0 | Levantamento do estado atual (backend, frontend, base, plano do agente, requisitos, skill). Proposta de escopo apresentada e ajustada pela usuária: login pelo Google descartado (GU-01), perfis e flags (GU-02/GU-03), admin `jjs@cesar.school` com senha padrão `admin` e troca obrigatória (GU-04), MongoDB vetorial no compose com dados portáveis (GU-07), quatro formatos de documento (GU-08), relatora com o cadastro atual (GU-06). Branch `feature/v1.2-gestao-usuarios-documentos` criada a partir da `develop` (`1af5478`); este plano escrito | Commit `61980f9` | Claude Code + usuária |
+| 15/12/2026 | G0 | GD-02 resolvida (GU-09): a usuária sugeriu `sentence-transformers` + `chromadb` com `paraphrase-multilingual-MiniLM-L12-v2`; ficou **Mongo + Chroma com `multilingual-e5-small`** (o MiniLM lê só 128 tokens). Busca vetorial do Mongo (`mongot`/`atlas-local`) e embeddings do Gemini descartados. Otimizações O-01 a O-10 aprovadas | Este arquivo | Claude Code + usuária |
+| 15/12/2026 | G0 | GD-01 (a EC2 atende), GD-03 (sem HTTPS por enquanto, risco aceito) e GD-04 (publicar exige `approved` em todos os documentos da versão; a base importada fica como versão inicial em demonstração) resolvidas pela usuária. Nenhuma decisão aberta bloqueia as fases | Este arquivo | Claude Code + usuária |
