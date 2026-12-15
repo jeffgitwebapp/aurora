@@ -134,6 +134,10 @@ export function WelcomePage() {
           <button type="button" className="welcome-footer__link" onClick={onOpenAccount}>
             {isLoggedIn ? "Minha conta" : "Entrar"}
           </button>
+          {/* Acesso discreto da equipe (GR-05, alterada em 15/12/2026). */}
+          <a className="welcome-footer__link" href="/admin">
+            Equipe
+          </a>
         </div>
       </footer>
 

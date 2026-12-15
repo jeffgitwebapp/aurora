@@ -12,7 +12,7 @@ if (!container) {
   throw new Error("Elemento raiz #root não encontrado em index.html.");
 }
 
-// A área da equipe só abre pelo endereço /admin: nenhuma tela das usuárias leva a ela.
+// A área da equipe abre em /admin; a página inicial tem só o link discreto "Equipe" no rodapé (GR-05).
 createRoot(container).render(
   <StrictMode>
     {isAdminPath(window.location.pathname) ? <AdminApp screens={ADMIN_SCREENS} /> : <App />}
