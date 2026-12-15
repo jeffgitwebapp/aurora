@@ -54,10 +54,13 @@ def test_create_edit_list_and_delete_entries(service: AccountService, token: str
 def test_journal_is_encrypted_at_rest(service: AccountService, token: str) -> None:
     entry = run(service.save_journal_entry(token, None, "2026-11-01", None, "Texto secreto"))
 
-    stored = service._accounts["lua_azul"].journal[entry.id]
+    stored = next(iter(service.records.records.values()))
+    assert stored.kind == "journal" and stored.record_id == entry.id
     assert b"secreto" not in stored.ciphertext
     assert b"2026-11-01" not in stored.ciphertext
-    assert "secreto" not in repr(service._accounts)
+    assert "secreto" not in repr(
+        (service.access._users, service.access._permissions, service.records.records)
+    )
 
 
 @pytest.mark.parametrize(

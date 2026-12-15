@@ -32,7 +32,7 @@ const formatDate = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 
 const DEMO_NOTICE =
-  "Demonstração: a conta, as conversas salvas, o diário e o plano de segurança ficam só na memória do servidor do protótipo, cifrados com uma chave derivada da sua senha, e são apagadas quando ele reinicia. Não guarde dados reais. Recarregar a página ou usar a Saída rápida encerra a sessão.";
+  "Protótipo em teste: a conta, as conversas salvas, o diário e o plano de segurança ficam guardados no servidor, cifrados com uma chave derivada da sua senha. Sem a senha, ninguém lê esse conteúdo, nem a equipe do Aurora; por isso, se você esquecer a senha, os dados não podem ser recuperados. Evite dados reais enquanto o site estiver em teste. Recarregar a página ou usar a Saída rápida encerra a sessão.";
 
 export function AccountPage({ sections }: AccountPageProps) {
   const { session, setSession: onSessionChange, endSession } = useSession();

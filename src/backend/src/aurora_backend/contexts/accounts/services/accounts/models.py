@@ -151,6 +151,10 @@ class AccountLockedError(RuntimeError):
     """Muitas tentativas erradas seguidas para o mesmo apelido."""
 
 
+class ReportAccessDeniedError(PermissionError):
+    """A conta existe, mas não tem (mais) a flag `report` ativa: o admin a desativou."""
+
+
 class InvalidSessionError(ValueError):
     """Token ausente, desconhecido ou expirado."""
 

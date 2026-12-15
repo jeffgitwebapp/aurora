@@ -4,7 +4,14 @@ import logging
 
 from fastapi import FastAPI
 
-from aurora_backend.contexts import accounts, conversation, learning, questionnaire, referral
+from aurora_backend.contexts import (
+    access,
+    accounts,
+    conversation,
+    learning,
+    questionnaire,
+    referral,
+)
 from aurora_backend.contexts.accounts.services.accounts.port import Accounts
 from aurora_backend.contexts.accounts.services.accounts.service import AccountService
 from aurora_backend.contexts.conversation.engine import build_conversation_engine
@@ -95,14 +102,20 @@ def create_app(
         ),
     ):
         application.include_router(router)
-    for router in accounts.create_routers(
-        account_service=account_service if account_service is not None else AccountService(),
-    ):
+    if account_service is None:
+        account_service = AccountService()
+    # O lifespan liga as contas ao Mongo (ou à memória) quando o serviço é o nosso.
+    application.state.account_service = account_service
+    for exception, handler in accounts.EXCEPTION_HANDLERS.items():
+        application.add_exception_handler(exception, handler)
+    for router in accounts.create_routers(account_service=account_service):
         application.include_router(router)
     for router in learning.create_routers(
         module_catalog=module_catalog if module_catalog is not None else ModuleCatalogService(),
         safety_guide=safety_guide if safety_guide is not None else SafetyGuideService(),
     ):
+        application.include_router(router)
+    for router in access.create_routers():
         application.include_router(router)
     return application
 

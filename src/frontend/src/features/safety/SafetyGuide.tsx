@@ -177,9 +177,9 @@ export function SafetyGuide({ token, onSessionExpired }: SafetyGuideProps) {
         {editing ? (
           <form className="account__form" onSubmit={handleSave} noValidate>
             <p className="account__warning">
-              Antes de salvar: contatos e anotações ficam cifrados com uma chave derivada da
-              sua senha, na memória do servidor de demonstração, e somem quando ele reinicia.
-              Não use dados reais. O Aurora nunca envia nada a esses contatos.
+              Antes de salvar: contatos e anotações ficam guardados no servidor, cifrados com
+              uma chave derivada da sua senha. Evite dados reais enquanto o site estiver em
+              teste. O Aurora nunca envia nada a esses contatos.
             </p>
             <fieldset className="safety-guide__contacts">
               <legend>Contatos de confiança (até {MAX_CONTACTS})</legend>

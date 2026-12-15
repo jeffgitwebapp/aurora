@@ -43,9 +43,12 @@ def test_conversations_are_encrypted_at_rest(service: AccountService) -> None:
     session = run(service.register("lua_azul", PASSWORD))
     summary = run(service.save_conversation(session.token, MESSAGES))
 
-    stored = service._accounts["lua_azul"].conversations[summary.id]
+    stored = next(iter(service.records.records.values()))
+    assert stored.kind == "conversation" and stored.record_id == summary.id
     assert b"Relato" not in stored.ciphertext
-    assert "Relato" not in repr(service._accounts)
+    assert "Relato" not in repr(
+        (service.access._users, service.access._permissions, service.records.records)
+    )
 
 
 def test_new_login_with_password_reads_previous_conversations(service: AccountService) -> None:
@@ -103,7 +106,9 @@ def test_delete_account_removes_account_data_and_all_sessions(service: AccountSe
 
     run(service.delete_account(first.token))
 
-    assert "lua_azul" not in service._accounts
+    assert service.records.records == {}
+    assert run(service.access.list_users()) == ()
+    assert run(service.access.list_permissions()) == ()
     for token in (first.token, second.token):
         with pytest.raises(InvalidSessionError):
             run(service.current(token))

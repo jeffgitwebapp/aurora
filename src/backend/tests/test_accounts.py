@@ -77,7 +77,12 @@ def test_nickname_is_unique_ignoring_case(service: AccountService) -> None:
 def test_password_is_not_stored_in_plain_text(service: AccountService) -> None:
     run(service.register("lua_azul", PASSWORD))
 
-    assert PASSWORD.encode() not in repr(service._accounts).encode()
+    assert (
+        PASSWORD.encode()
+        not in repr(
+            (service.access._users, service.access._permissions, service.records.records)
+        ).encode()
+    )
 
 
 def test_wrong_password_and_unknown_nickname_share_generic_error(

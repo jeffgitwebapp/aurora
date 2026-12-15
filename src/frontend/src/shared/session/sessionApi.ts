@@ -44,7 +44,8 @@ async function postCredentials(
     const detail = (payload as { detail?: unknown } | null)?.detail;
     throw new AccountApiError(
       STATUS_MESSAGES[response.status] ??
-        (response.status === 422 && typeof detail === "string"
+        // 422 (cadastro inválido) e 403 (conta sem acesso): o texto vem do backend.
+        ((response.status === 422 || response.status === 403) && typeof detail === "string"
           ? detail
           : `Não foi possível concluir (HTTP ${response.status}). Tente novamente.`),
     );

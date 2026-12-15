@@ -1,10 +1,15 @@
 """Abre e fecha a infraestrutura junto com o app (lifespan do FastAPI).
 
 - **Mongo:** ligado por AURORA_MONGODB_URI. Conecta e confere os índices.
+- **Contas da relatora (G2/T7):** o `AccountService` do app passa a usar o mesmo
+  repositório de acesso e `reporter_records` (Mongo ou memória).
+- **Acesso (G2):** sempre. Repositório no Mongo, se ligado, ou em memória; roda a carga
+  inicial (perfis padrão e o primeiro admin pendente); o serviço de sessão da equipe
+  fica em `app.state.access_service`.
 - **Busca vetorial:** ligada por AURORA_CHROMA_URL. Carrega o modelo de embeddings do
   disco, gera um vetor de aquecimento (O-08) e conecta ao Chroma.
 
-Sem as variáveis, nada disso é aberto e o app sobe como antes (`app.state.* = None`).
+Sem as variáveis, Mongo e busca vetorial não são abertos e o app sobe como antes.
 Com elas, qualquer falha impede a subida (fail-fast): o `healthcheck` só passa depois
 que o modelo está carregado, então a primeira mensagem não espera o carregamento.
 """
@@ -18,6 +23,25 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI
 
+from aurora_backend.contexts.access.services.access import (
+    AccessRepository,
+    InMemoryAccessRepository,
+)
+from aurora_backend.contexts.access.services.access.bootstrap import bootstrap_access
+from aurora_backend.contexts.access.services.access.mongo_repository import (
+    MongoAccessRepository,
+)
+from aurora_backend.contexts.access.services.access.service import AccessService
+from aurora_backend.contexts.access.services.audit import AuditLog, AuditRecorder, InMemoryAuditLog
+from aurora_backend.contexts.access.services.audit.mongo import MongoAuditLog
+from aurora_backend.contexts.accounts.services.accounts.mongo_records import (
+    MongoReporterRecords,
+)
+from aurora_backend.contexts.accounts.services.accounts.records import (
+    InMemoryReporterRecords,
+    ReporterRecords,
+)
+from aurora_backend.contexts.accounts.services.accounts.service import AccountService
 from aurora_backend.contexts.conversation.services.embedding_model import (
     EmbeddingModel,
     EmbeddingSettings,
@@ -51,15 +75,27 @@ async def open_vector_search(env: Mapping[str, str] = os.environ) -> VectorSearc
     return VectorSearch(embedding_model=model, index=await connect_chroma(env))
 
 
+async def open_access_repository(connection: MongoConnection | None) -> AccessRepository:
+    repository: AccessRepository = (
+        MongoAccessRepository(connection.database)
+        if connection is not None
+        else InMemoryAccessRepository()
+    )
+    await bootstrap_access(repository)
+    return repository
+
+
 def infrastructure_lifespan(
     load_mongo_settings: Callable[[], MongoSettings | None] = MongoSettings.from_env,
     connect: Callable[[MongoSettings], Awaitable[MongoConnection]] = connect_mongo,
     load_vector_search: Callable[[], Awaitable[VectorSearch | None]] = open_vector_search,
+    open_access: Callable[
+        [MongoConnection | None], Awaitable[AccessRepository]
+    ] = open_access_repository,
 ) -> Lifespan:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        application.state.mongo = None
-        application.state.vector_search = None
+        _clear_state(application)
         async with AsyncExitStack() as stack:
             stack.callback(_clear_state, application)
 
@@ -75,6 +111,26 @@ def infrastructure_lifespan(
                 logger.info(
                     "aurora.mongo: banco %s conectado, índices conferidos", settings.database
                 )
+
+            repository = await open_access(application.state.mongo)
+            application.state.access_repository = repository
+            mongo = application.state.mongo
+            audit_log: AuditLog = (
+                MongoAuditLog(mongo.database) if mongo is not None else InMemoryAuditLog()
+            )
+            application.state.access_service = AccessService(
+                repository, audit=AuditRecorder(audit_log)
+            )
+            account_service = getattr(application.state, "account_service", None)
+            if isinstance(account_service, AccountService):
+                records: ReporterRecords = (
+                    MongoReporterRecords(mongo.database)
+                    if mongo is not None
+                    else InMemoryReporterRecords()
+                )
+                account_service.use_storage(repository, records)
+            if application.state.mongo is None:
+                logger.info("aurora.access: em memória (sem Mongo, perdido ao reiniciar)")
 
             vector_search = await load_vector_search()
             if vector_search is None:
@@ -93,4 +149,6 @@ def infrastructure_lifespan(
 
 def _clear_state(application: FastAPI) -> None:
     application.state.mongo = None
+    application.state.access_repository = None
+    application.state.access_service = None
     application.state.vector_search = None

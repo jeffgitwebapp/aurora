@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pymongo.errors import DuplicateKeyError
 
+from aurora_backend.contexts.access.services.access import InMemoryAccessRepository
 from aurora_backend.lifespan import infrastructure_lifespan
 from aurora_backend.main import create_app
 from aurora_backend.shared.persistence.mongo import (
@@ -137,6 +138,10 @@ async def no_vector_search() -> None:
     return None
 
 
+async def memory_access(_: object) -> InMemoryAccessRepository:
+    return InMemoryAccessRepository()
+
+
 def test_app_starts_without_mongo_as_before(caplog: pytest.LogCaptureFixture) -> None:
     app = create_app(
         lifespan=infrastructure_lifespan(lambda: None, load_vector_search=no_vector_search)
@@ -167,7 +172,9 @@ def test_app_opens_mongo_checks_indexes_and_closes_on_shutdown(
     async def connect(_: MongoSettings) -> MongoConnection:
         return connection  # type: ignore[return-value]
 
-    app = create_app(lifespan=infrastructure_lifespan(lambda: settings, connect, no_vector_search))
+    app = create_app(
+        lifespan=infrastructure_lifespan(lambda: settings, connect, no_vector_search, memory_access)
+    )
     with caplog.at_level(logging.INFO, logger="uvicorn.error.aurora"), TestClient(app):
         assert app.state.mongo is connection
         assert len(connection.database.calls) == len(INDEXES)
@@ -182,7 +189,9 @@ def test_app_does_not_start_when_mongo_is_down() -> None:
         raise MongoUnavailableError("Mongo indisponível")
 
     settings = MongoSettings("mongodb://mongo:27017")
-    app = create_app(lifespan=infrastructure_lifespan(lambda: settings, connect, no_vector_search))
+    app = create_app(
+        lifespan=infrastructure_lifespan(lambda: settings, connect, no_vector_search, memory_access)
+    )
 
     with pytest.raises(MongoUnavailableError), TestClient(app):
         pass

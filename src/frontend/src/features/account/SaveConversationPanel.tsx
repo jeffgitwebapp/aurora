@@ -97,9 +97,9 @@ export function SaveConversationPanel() {
             na conta <strong>{session.nickname}</strong>. Salvar?
           </p>
           <p className="account__hint">
-            Ficam guardados só o texto e quem escreveu cada mensagem, cifrados com uma
-            chave derivada da sua senha, na memória do servidor de demonstração. Fontes e
-            blocos especiais não são guardados.
+            Ficam guardados no servidor só o texto e quem escreveu cada mensagem, cifrados
+            com uma chave derivada da sua senha. Fontes e blocos especiais não são
+            guardados.
           </p>
           {state.kind === "error" && (
             <p className="referral__error" role="alert">

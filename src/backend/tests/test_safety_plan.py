@@ -76,11 +76,13 @@ def test_empty_plan_then_save_and_read(service: AccountService, token: str) -> N
 def test_plan_is_encrypted_at_rest(service: AccountService, token: str) -> None:
     run(service.save_safety_plan(token, CONTACTS, "Anotação secreta"))
 
-    stored = service._accounts["lua_azul"].safety_plan
+    stored = next(iter(service.records.records.values()), None)
     assert stored is not None
     assert b"Ana" not in stored.ciphertext
     assert b"secreta" not in stored.ciphertext
-    assert "secreta" not in repr(service._accounts)
+    assert "secreta" not in repr(
+        (service.access._users, service.access._permissions, service.records.records)
+    )
 
 
 @pytest.mark.parametrize(

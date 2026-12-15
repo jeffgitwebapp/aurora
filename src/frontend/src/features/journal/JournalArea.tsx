@@ -182,9 +182,9 @@ export function JournalArea({ token, onSessionExpired }: JournalAreaProps) {
             {draft.id ? "Editar registro" : "Novo registro"}
           </h3>
           <p className="account__warning">
-            Antes de salvar: o registro fica cifrado com uma chave derivada da sua senha, na
-            memória do servidor de demonstração, e some quando ele reinicia. Não escreva dados
-            reais. O Aurora não garante segurança se o aparelho for monitorado.
+            Antes de salvar: o registro fica guardado no servidor, cifrado com uma chave
+            derivada da sua senha. Evite dados reais enquanto o site estiver em teste. O
+            Aurora não garante segurança se o aparelho for monitorado.
           </p>
 
           <label htmlFor="journal-date">Data</label>
