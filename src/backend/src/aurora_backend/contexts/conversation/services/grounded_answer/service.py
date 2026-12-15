@@ -21,9 +21,6 @@ from aurora_backend.contexts.conversation.services.decision_trace.service import
     DecisionTraceService,
 )
 from aurora_backend.contexts.conversation.services.knowledge.models import KnowledgePassage
-from aurora_backend.contexts.conversation.services.knowledge_base.repository import (
-    KnowledgeBaseRepository,
-)
 from aurora_backend.contexts.conversation.services.language_model.port import (
     LanguageModel,
     LanguageModelUnavailableError,
@@ -65,14 +62,12 @@ class GroundedAnswerService:
     def __init__(
         self,
         language_model: LanguageModel,
-        repository: KnowledgeBaseRepository,
         guardrail: AnswerGuardrailService,
         *,
         trace: DecisionTraceService | None = None,
         max_output_tokens: int = MAX_OUTPUT_TOKENS,
     ):
         self._language_model = language_model
-        self._repository = repository
         self._guardrail = guardrail
         self._trace = trace or DecisionTraceService()
         self._max_output_tokens = max_output_tokens
@@ -89,7 +84,8 @@ class GroundedAnswerService:
         for passage in passages:
             numbers.setdefault(passage.source.id, len(numbers) + 1)
         metadata: dict[str, Any] = {
-            "kb_version": self._repository.kb_version,
+            # A versão vem com os trechos: a mesma da busca, mesmo se a ativa mudou depois.
+            "kb_version": next((p.kb_version for p in passages if p.kb_version), None),
             "prompt_version": self.prompt_version,
             "source_ids": list(numbers),
         }
@@ -141,16 +137,14 @@ class GroundedAnswerService:
     def _prompt(self, message: str, passages: tuple[KnowledgePassage, ...]) -> str:
         blocks = []
         for passage in passages:
-            chunk = self._repository.get(passage.source.id)
             lines = [
                 f'<trecho id="{passage.source.id}">',
                 f"Fonte: {passage.source.title} — {passage.source.locator}",
                 f"Texto: {passage.text}",
             ]
-            if chunk is not None and chunk.plain_summary and chunk.plain_summary != passage.text:
-                lines.append(f"{SUMMARY_LABEL}: {chunk.plain_summary}")
-            if chunk is not None:
-                lines.extend(f"Atenção: {note}" for note in chunk.scope_notes)
+            if passage.summary and passage.summary != passage.text:
+                lines.append(f"{SUMMARY_LABEL}: {passage.summary}")
+            lines.extend(f"Atenção: {note}" for note in passage.notes)
             lines.append("</trecho>")
             blocks.append("\n".join(lines))
         return (

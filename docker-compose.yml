@@ -52,6 +52,9 @@ services:
       AURORA_MONGODB_URI: mongodb://aurora_app:${AURORA_MONGO_APP_PASSWORD:?defina AURORA_MONGO_APP_PASSWORD no .env}@mongo:27017/aurora?authSource=aurora
       AURORA_MONGODB_DATABASE: aurora
       AURORA_CHROMA_URL: http://chroma:8000
+      # Chat na versão ativa publicada pela equipe, BM25 + vetores (G4/T5). Para voltar
+      # ao snapshot do código: AURORA_KB_SOURCE=snapshot no .env da raiz.
+      AURORA_KB_SOURCE: ${AURORA_KB_SOURCE:-mongo}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

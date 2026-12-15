@@ -14,7 +14,10 @@ from aurora_backend.contexts import (
 )
 from aurora_backend.contexts.accounts.services.accounts.port import Accounts
 from aurora_backend.contexts.accounts.services.accounts.service import AccountService
-from aurora_backend.contexts.conversation.engine import build_conversation_engine
+from aurora_backend.contexts.conversation.engine import (
+    KnowledgeSource,
+    build_conversation_engine,
+)
 from aurora_backend.contexts.conversation.services.chat_response.port import (
     ChatResponseGenerator,
 )
@@ -77,10 +80,14 @@ def create_app(
     composed_guardrail_service = (
         guardrail_service if guardrail_service is not None else GuardrailService()
     )
+    # Com AURORA_KB_SOURCE=mongo, a subida liga este serviço à versão ativa (G4/T3).
+    application.state.published_knowledge = None
     if knowledge_service is None or chat_response_service is None:
         # AURORA_CHAT_ENGINE escolhe fixtures, base ou llm; serviços injetados têm precedência.
         conversation_engine = build_conversation_engine()
         logger.info("aurora.chat_engine: %s", conversation_engine.description)
+        if conversation_engine.knowledge_source is KnowledgeSource.MONGO:
+            application.state.published_knowledge = conversation_engine.knowledge_base
         knowledge_service = knowledge_service or conversation_engine.knowledge_service
         chat_response_service = chat_response_service or conversation_engine.chat_response_service
     composed_knowledge_service = knowledge_service

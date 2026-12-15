@@ -49,6 +49,9 @@ def passage(chunk_id: str) -> KnowledgePassage:
             url=chunk.url,
             version=chunk.version,
         ),
+        summary=chunk.plain_summary,
+        notes=chunk.scope_notes,
+        kb_version=REPOSITORY.kb_version,
     )
 
 
@@ -72,7 +75,7 @@ class FakeLanguageModel:
 
 
 def service(model: FakeLanguageModel) -> GroundedAnswerService:
-    return GroundedAnswerService(model, REPOSITORY, AnswerGuardrailService())
+    return GroundedAnswerService(model, AnswerGuardrailService())
 
 
 def generate(model: FakeLanguageModel, message: str = "Violência psicológica é crime?") -> str:

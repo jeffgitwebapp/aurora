@@ -5,6 +5,12 @@ AURORA_CHAT_ENGINE:
 - base: base curada vigente, só BM25, sem LLM (KnowledgeBaseService + SourceReplyService);
 - llm: base curada com seleção de trechos pelo LLM do AURORA_LLM_PROVIDER (D-12/D-13).
 
+AURORA_KB_SOURCE (motores base e llm; padrão snapshot, G4/T3):
+- snapshot: o snapshot versionado no código, só BM25 (comportamento anterior);
+- mongo: a versão ativa publicada pela equipe, BM25 + vetores (RRF). A fonte é ligada na
+  subida (lifespan) e exige Mongo e busca vetorial; sem eles o app não sobe.
+  No motor fixtures a fonte não tem efeito (o log de subida avisa).
+
 AURORA_AGENTIC_SEARCH (só no motor llm; padrão false): com true, o LLM pode pedir
 até 2 buscas extras com termos técnicos antes de escolher os trechos (F4).
 
@@ -16,6 +22,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING, Any
 
 from aurora_backend.contexts.conversation.services.chat_response.port import (
     ChatResponseGenerator,
@@ -29,11 +36,21 @@ from aurora_backend.contexts.conversation.services.chat_response.source_reply im
 from aurora_backend.contexts.conversation.services.knowledge.port import KnowledgeRetriever
 from aurora_backend.contexts.conversation.services.knowledge.service import KnowledgeService
 
+if TYPE_CHECKING:
+    from aurora_backend.contexts.conversation.services.knowledge_base.service import (
+        KnowledgeBaseService,
+    )
+
 
 class ChatEngine(StrEnum):
     FIXTURES = "fixtures"
     BASE = "base"
     LLM = "llm"
+
+
+class KnowledgeSource(StrEnum):
+    SNAPSHOT = "snapshot"
+    MONGO = "mongo"
 
 
 class ChatEngineConfigurationError(ValueError):
@@ -46,6 +63,9 @@ class ConversationEngine:
     knowledge_service: KnowledgeRetriever
     chat_response_service: ChatResponseGenerator
     description: str
+    knowledge_source: KnowledgeSource = KnowledgeSource.SNAPSHOT
+    # Serviço que a subida liga ao Mongo quando knowledge_source é mongo.
+    knowledge_base: "KnowledgeBaseService | None" = None
 
 
 def engine_from_env(env: Mapping[str, str] = os.environ) -> ChatEngine:
@@ -57,6 +77,17 @@ def engine_from_env(env: Mapping[str, str] = os.environ) -> ChatEngine:
         raise ChatEngineConfigurationError(
             f"AURORA_CHAT_ENGINE inválido: {raw!r} (use {options})"
         ) from exc
+
+
+def knowledge_source_from_env(env: Mapping[str, str] = os.environ) -> KnowledgeSource:
+    raw = env.get("AURORA_KB_SOURCE", KnowledgeSource.SNAPSHOT.value).strip().lower()
+    try:
+        return KnowledgeSource(raw)
+    except ValueError:
+        options = ", ".join(source.value for source in KnowledgeSource)
+        raise ChatEngineConfigurationError(
+            f"AURORA_KB_SOURCE inválido: {raw!r} (use {options})"
+        ) from None
 
 
 def agentic_search_from_env(env: Mapping[str, str] = os.environ) -> bool:
@@ -72,12 +103,16 @@ def agentic_search_from_env(env: Mapping[str, str] = os.environ) -> bool:
 
 def build_conversation_engine(env: Mapping[str, str] = os.environ) -> ConversationEngine:
     engine = engine_from_env(env)
+    source = knowledge_source_from_env(env)
     if engine is ChatEngine.FIXTURES:
+        # As fixtures não consultam a base: a fonte não tem efeito, e o log diz isso
+        # (o compose liga mongo por padrão e pode subir sem src/backend/.env).
+        ignored = " (AURORA_KB_SOURCE ignorada)" if source is KnowledgeSource.MONGO else ""
         return ConversationEngine(
             engine=engine,
             knowledge_service=KnowledgeService(),
             chat_response_service=ChatResponseService(),
-            description="fixtures do protótipo",
+            description=f"fixtures do protótipo{ignored}",
         )
 
     from aurora_backend.contexts.conversation.services.knowledge_base.repository import (
@@ -86,14 +121,25 @@ def build_conversation_engine(env: Mapping[str, str] = os.environ) -> Conversati
     from aurora_backend.contexts.conversation.services.knowledge_base.service import (
         KnowledgeBaseService,
     )
+    from aurora_backend.contexts.conversation.services.knowledge_base.source import (
+        PendingSource,
+    )
 
-    repository = KnowledgeBaseRepository.from_file()
+    if source is KnowledgeSource.MONGO:
+        knowledge: Any = PendingSource()
+        base_description = "base: versão ativa no Mongo, BM25 + vetores (RRF)"
+    else:
+        knowledge = KnowledgeBaseRepository.from_file()
+        base_description = f"base {knowledge.kb_version} (snapshot), BM25"
     if engine is ChatEngine.BASE:
+        knowledge_base = KnowledgeBaseService(knowledge)
         return ConversationEngine(
             engine=engine,
-            knowledge_service=KnowledgeBaseService(repository),
+            knowledge_service=knowledge_base,
             chat_response_service=SourceReplyService(),
-            description=f"base {repository.kb_version}, BM25 sem LLM",
+            description=f"{base_description} sem LLM",
+            knowledge_source=source,
+            knowledge_base=knowledge_base,
         )
 
     from aurora_backend.contexts.conversation.services.answer_guardrail.service import (
@@ -120,21 +166,22 @@ def build_conversation_engine(env: Mapping[str, str] = os.environ) -> Conversati
         language_model = create_language_model(settings, env)
     except LanguageModelConfigurationError as exc:
         raise ChatEngineConfigurationError(f"AURORA_CHAT_ENGINE=llm: {exc}") from exc
+    knowledge_base = KnowledgeBaseService(
+        knowledge,
+        selector=(
+            LanguageModelAgenticChunkSelector(language_model)
+            if agentic_search
+            else LanguageModelChunkSelector(language_model)
+        ),
+    )
     return ConversationEngine(
         engine=engine,
-        knowledge_service=KnowledgeBaseService(
-            repository,
-            selector=(
-                LanguageModelAgenticChunkSelector(language_model)
-                if agentic_search
-                else LanguageModelChunkSelector(language_model)
-            ),
-        ),
-        chat_response_service=GroundedAnswerService(
-            language_model, repository, AnswerGuardrailService()
-        ),
+        knowledge_service=knowledge_base,
+        chat_response_service=GroundedAnswerService(language_model, AnswerGuardrailService()),
+        knowledge_source=source,
+        knowledge_base=knowledge_base,
         description=(
-            f"base {repository.kb_version}, BM25 + seleção e redação por "
+            f"{base_description} + seleção e redação por "
             f"{settings.provider}/{settings.model}"
             + (" com busca reformulada (até 2 buscas extras)" if agentic_search else "")
         ),

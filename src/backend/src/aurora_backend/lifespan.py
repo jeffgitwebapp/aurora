@@ -54,6 +54,9 @@ from aurora_backend.contexts.conversation.services.embedding_model import (
     EmbeddingSettings,
     create_embedding_model,
 )
+from aurora_backend.contexts.conversation.services.knowledge_base.vector_search import (
+    VectorChunkSearch,
+)
 from aurora_backend.contexts.knowledge_admin.services.documents.management import (
     DocumentManagement,
 )
@@ -70,6 +73,9 @@ from aurora_backend.contexts.knowledge_admin.services.processing.service import 
     DocumentProcessor,
     Extract,
     extract_in_child,
+)
+from aurora_backend.contexts.knowledge_admin.services.versions.published_source import (
+    PublishedVersionSource,
 )
 from aurora_backend.contexts.knowledge_admin.services.versions.seed import import_base_once
 from aurora_backend.contexts.knowledge_admin.services.versions.service import VersionPublisher
@@ -195,6 +201,7 @@ def infrastructure_lifespan(
                 application.state.document_management = management
                 application.state.version_publisher = publisher
                 logger.info("aurora.documents: gestão da base ligada (%d retomados)", resumed)
+            await _connect_published_knowledge(application)
             yield
 
     return lifespan
@@ -219,6 +226,27 @@ def _document_management(
     return DocumentManagement(
         repository, files, processor, ProcessingQueue(processor), access_service.audit
     )
+
+
+async def _connect_published_knowledge(application: FastAPI) -> None:
+    """AURORA_KB_SOURCE=mongo: o chat passa a ler a versão ativa (G4/T3); sem Mongo ou
+    sem busca vetorial o app não sobe, para nunca cair calado no snapshot."""
+    knowledge = getattr(application.state, "published_knowledge", None)
+    if knowledge is None:
+        return
+    vector_search = application.state.vector_search
+    management = application.state.document_management
+    if application.state.mongo is None or vector_search is None or management is None:
+        raise RuntimeError("AURORA_KB_SOURCE=mongo exige AURORA_MONGODB_URI e AURORA_CHROMA_URL")
+    source = PublishedVersionSource(management.repository)
+    knowledge.use_source(
+        source, VectorChunkSearch(vector_search.embedding_model, vector_search.index)
+    )
+    active = await management.repository.get_active()
+    if active is None:
+        logger.warning("aurora.knowledge: chat no Mongo, mas nenhuma versão ativa (503)")
+    else:
+        logger.info("aurora.knowledge: chat na versão ativa %s (Mongo)", active.version_id)
 
 
 def _clear_state(application: FastAPI) -> None:

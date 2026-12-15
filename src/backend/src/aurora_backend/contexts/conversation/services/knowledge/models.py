@@ -23,6 +23,10 @@ class SourceReference:
 class KnowledgePassage:
     text: str
     source: SourceReference
+    # Apoio à redação, da mesma versão da base usada na busca (G4/T1); não vai ao front.
+    summary: str | None = None
+    notes: tuple[str, ...] = ()
+    kb_version: str | None = None
 
 
 @dataclass(frozen=True)

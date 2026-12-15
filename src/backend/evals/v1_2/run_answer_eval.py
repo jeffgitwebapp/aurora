@@ -198,7 +198,7 @@ async def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         "guardrail_service": GuardrailService(),
         "offer_service": ContentOfferService(),
         "knowledge_service": KnowledgeBaseService(repository, selector=selector),
-        "chat_response_service": GroundedAnswerService(model, repository, AnswerGuardrailService()),
+        "chat_response_service": GroundedAnswerService(model, AnswerGuardrailService()),
     }
     rows = load(args.limit)
     records = []

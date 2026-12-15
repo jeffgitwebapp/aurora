@@ -17,8 +17,17 @@ SOURCES_PATH = Path(__file__).resolve().parent / "data" / "knowledge_base_source
 class KnowledgeBaseRepository:
     """Chunks do snapshot por id; também guarda os chunks internos (apoio ao prompt)."""
 
-    def __init__(self, snapshot: KnowledgeBaseSnapshot):
+    def __init__(
+        self,
+        snapshot: KnowledgeBaseSnapshot,
+        *,
+        vector_collection: str | None = None,
+        embedding_model: str | None = None,
+    ):
         self.snapshot = snapshot
+        # Coleção de vetores da mesma versão (G4/T2); o snapshot não tem: só BM25.
+        self.vector_collection = vector_collection
+        self.embedding_model = embedding_model
         self._by_id = {chunk.id: chunk for chunk in snapshot.chunks}
 
     @classmethod
