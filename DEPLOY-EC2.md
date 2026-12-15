@@ -156,7 +156,15 @@ O workflow é acionado por:
 - push para a branch `release` (merge do PR `develop` → `release`): executa
   verificações, publica as imagens com a tag `latest` e realiza deploy na EC2;
 - push de uma tag `v*`: executa verificações e publica imagens, sem implantar
-  automaticamente na EC2.
+  automaticamente na EC2;
+- disparo manual (**Actions → Build and deploy Aurora → Run workflow**, escolhendo
+  a branch em "Use workflow from"): executa verificações, publica as imagens com
+  a tag `sha-<commit>` e realiza deploy dessa branch na EC2. A próxima publicação
+  pela `release` volta a substituir essa versão.
+
+O botão **Run workflow** só aparece quando este workflow, com `workflow_dispatch`,
+está na branch padrão do repositório, e a branch escolhida também precisa ter
+essa versão do arquivo.
 
 Para publicar uma alteração:
 
