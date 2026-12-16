@@ -72,6 +72,20 @@ jobs:
         working-directory: src/frontend
         run: npm run build
 
+  compose-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate production Compose file
+        run: |
+          set -euo pipefail
+          # Arquivos de exemplo só para validar; os de verdade existem só na EC2.
+          printf 'MONGO_INITDB_ROOT_PASSWORD=ci\nAURORA_MONGO_APP_PASSWORD=ci\n' > mongo.env
+          IMAGE_OWNER=ci docker compose -f docker-compose.prod.yml config --quiet
+          rm mongo.env
+
   publish-images:
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -80,6 +94,7 @@ jobs:
     needs:
       - backend-tests
       - frontend-build
+      - compose-check
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -178,6 +193,33 @@ jobs:
             -o StrictHostKeyChecking=yes \
             docker-compose.prod.yml \
             "ec2-user@$EC2_HOST:/tmp/aurora-compose.yml"
+          scp -i "$HOME/.ssh/id_ed25519" \
+            -o StrictHostKeyChecking=yes \
+            infra/mongo/init/01-create-app-user.js \
+            "ec2-user@$EC2_HOST:/tmp/aurora-mongo-init.js"
+
+      - name: Prepare Mongo and Chroma on EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          set -euo pipefail
+          # Segredos ficam em arquivos criados à mão na EC2 (DEPLOY-EC2.md); aqui só se
+          # confere que existem, sem ler nem mostrar o conteúdo.
+          ssh -i "$HOME/.ssh/id_ed25519" \
+            -o StrictHostKeyChecking=yes \
+            "ec2-user@$EC2_HOST" \
+            'set -e
+             if ! sudo test -s /opt/aurora/mongo.env; then
+               echo "Falta /opt/aurora/mongo.env (senhas do Mongo). Veja DEPLOY-EC2.md." >&2
+               exit 1
+             fi
+             if ! sudo grep -q "^AURORA_MONGODB_URI=" /opt/aurora/backend.env 2>/dev/null; then
+               echo "Falta AURORA_MONGODB_URI em /opt/aurora/backend.env. Veja DEPLOY-EC2.md." >&2
+               exit 1
+             fi
+             sudo install -d -o root -g root -m 755 /opt/aurora/mongo-init
+             sudo install -o root -g root -m 644 /tmp/aurora-mongo-init.js /opt/aurora/mongo-init/01-create-app-user.js
+             sudo install -d -m 755 /opt/aurora/data /opt/aurora/data/mongo /opt/aurora/data/chroma'
 
       - name: Deploy images to EC2
         env:

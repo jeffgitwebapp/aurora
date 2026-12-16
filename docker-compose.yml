@@ -1,6 +1,6 @@
 # Ambiente local: backend, frontend, MongoDB (dados) e ChromaDB (vetores).
 # Antes do primeiro `docker compose up`, copie .env.example para .env e defina as senhas.
-# Produção (EC2) usa docker-compose.prod.yml, que só muda na fase G6.
+# Produção (EC2) usa docker-compose.prod.yml (Mongo e Chroma desde a G6).
 
 services:
   mongo:

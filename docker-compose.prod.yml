@@ -1,15 +1,73 @@
+# Produção (EC2, /opt/aurora). Segredos em arquivos criados à mão na EC2 (root, chmod 600),
+# nunca reescritos pelo workflow:
+#   mongo.env   -> MONGO_INITDB_ROOT_PASSWORD e AURORA_MONGO_APP_PASSWORD (obrigatório)
+#   backend.env -> AURORA_MONGODB_URI (mesma senha do aurora_app), motor do chat e LLM
+# O .env ao lado deste arquivo é reescrito a cada deploy (IMAGE_OWNER, IMAGE_TAG).
+# Dados: /opt/aurora/data/mongo e /opt/aurora/data/chroma (AURORA_DATA_DIR muda a pasta).
+# Mongo e Chroma sem porta no host: só o frontend publica a porta 80.
+
 services:
+  mongo:
+    image: mongo:9.0.9
+    restart: unless-stopped
+    # Cache do WiredTiger limitado: a base é pequena e a instância divide a memória
+    # com o backend (modelo de embeddings) e o Chroma.
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    env_file:
+      - path: mongo.env
+        required: true
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      AURORA_MONGODB_DATABASE: aurora
+      AURORA_MONGO_APP_USER: aurora_app
+    volumes:
+      - ${AURORA_DATA_DIR:-/opt/aurora/data}/mongo:/data/db
+      # Cria o usuário aurora_app só na primeira subida (pasta de dados vazia).
+      - ${AURORA_MONGO_INIT_DIR:-./mongo-init}:/docker-entrypoint-initdb.d:ro
+    expose:
+      - "27017"
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "db.adminCommand('ping').ok"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  chroma:
+    image: chromadb/chroma:1.5.9
+    restart: unless-stopped
+    volumes:
+      - ${AURORA_DATA_DIR:-/opt/aurora/data}/chroma:/data
+    expose:
+      - "8000"
+    # Sem healthcheck: a imagem não traz curl/wget/python. O backend espera o Chroma
+    # na subida (connect_chroma tenta por ~30 s).
+
   backend:
     image: ghcr.io/${IMAGE_OWNER:?Set IMAGE_OWNER}/aurora-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
-    # Motor do chat e LLM (AURORA_CHAT_ENGINE, AURORA_LLM_*, chave do provedor).
-    # Criado à mão na EC2 (root, chmod 600) e nunca reescrito pelo workflow.
-    # Sem o arquivo, o backend sobe com as fixtures do protótipo.
+    # backend.env: AURORA_MONGODB_URI (obrigatória com AURORA_KB_SOURCE=mongo), motor do
+    # chat e LLM (AURORA_CHAT_ENGINE, AURORA_LLM_*, chave do provedor).
     env_file:
       - path: backend.env
         required: false
+    environment:
+      AURORA_MONGODB_DATABASE: aurora
+      AURORA_CHROMA_URL: http://chroma:8000
+      # Chat na versão ativa publicada pela equipe (BM25 + vetores).
+      AURORA_KB_SOURCE: mongo
     expose:
       - "8000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      chroma:
+        condition: service_started
     healthcheck:
       test:
         - CMD
@@ -19,7 +77,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      # Modelo de embeddings e, na primeira subida, importação e vetorização da base.
+      start_period: 300s
 
   frontend:
     image: ghcr.io/${IMAGE_OWNER:?Set IMAGE_OWNER}/aurora-frontend:${IMAGE_TAG:-latest}
