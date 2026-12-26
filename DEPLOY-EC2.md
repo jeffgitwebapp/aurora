@@ -15,9 +15,9 @@ EC2 com Amazon Linux 2023.
 O endereço acima usa HTTP na porta 80. HTTPS ainda não está configurado.
 
 > [!WARNING]
-> **Antes de publicar a versão com MongoDB (G6), leia
-> [Tamanho da instância](#tamanho-da-instância).** Em 26/12/2026 o disco passou a
-> comportar a versão nova, mas a memória fica quase sem folga.
+> **A versão com MongoDB está no ar desde 26/12/2026 (`600d685`), com pouca folga de
+> memória.** Antes de um deploy novo ou de enviar muitos documentos, leia
+> [Tamanho da instância](#tamanho-da-instância).
 
 ## Arquitetura do deploy
 
@@ -70,24 +70,45 @@ nem reescreve.
 
 ### Tamanho da instância
 
-| Recurso | Mínimo para a G6 | Recomendado | EC2 atual (26/12/2026) |
+| Recurso | Mínimo antes do primeiro deploy | Recomendado | EC2 atual (26/12/2026) |
 |---|---|---|---|
-| Memória | 1 GB, com swap | 2 GB | 913 MB, sem swap; 301 MB disponíveis com o site atual no ar. O Mongo soma ~200 MB: **deve caber, quase sem folga** |
-| Disco | 4 GB livres | 8 GB livres | 4,1 GB livres (eram 584 MB antes de apagar imagens antigas): **cabe** |
+| Memória | 1 GB, com swap | 2 GB | 913 MB, com 500 MB de swap; 339 MB disponíveis com tudo no ar e pouco uso: **cabe, com folga pequena** |
+| Disco | 4 GB livres | 8 GB livres | 3,2 GB livres de 8 GB, já com o Mongo e o swap: **cabe** |
 
 O que ocupa o disco: Mongo 1,57 GB, backend 0,53 GB, frontend 0,07 GB e dados
 iniciais 0,2 GB. A folga é para baixar versões novas e guardar backups.
 
-**Se a memória faltar** (containers reiniciando, `OOMKilled`), crie 1 GB de swap,
-sem custo. Ele usa 1 GB do disco e pode gravar nele partes da memória, inclusive
-mensagens: antes de dados reais, use um volume criptografado.
+**Swap.** A EC2 tem 500 MB de swap em `/swapfile`, criado em 26/12/2026 e registrado no
+`/etc/fstab` para voltar quando a máquina reiniciar. Ele evita que um pico de memória
+derrube um serviço, mas é bem mais lento que a memória: não substitui uma máquina maior.
+O swap pode gravar no disco partes da memória, inclusive mensagens: antes de dados reais,
+use um volume criptografado.
+
+Para criar em outra máquina:
 
 ```bash
-sudo dd if=/dev/zero of=/swapfile bs=1M count=1024
-sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
-echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab   # uma vez só
+if [ -e /swapfile ]; then echo "PARE: /swapfile já existe"; else
+sudo dd if=/dev/zero of=/swapfile bs=1M count=500 status=progress &&
+sudo chmod 600 /swapfile &&
+sudo mkswap /swapfile &&
+sudo swapon /swapfile &&
+sudo cp /etc/fstab /etc/fstab.bak-pre-swap &&
+echo '/swapfile none swap sw,nofail 0 0' | sudo tee -a /etc/fstab; fi
 free -h
+sudo findmnt --verify
 ```
+
+O aviso `non-bind mount source /swapfile is a directory or regular file` do `findmnt` é
+normal. Só não reinicie a máquina se ele apontar **erros**.
+
+Para desfazer:
+
+```bash
+sudo swapoff /swapfile && sudo sed -i '\#^/swapfile#d' /etc/fstab && sudo rm /swapfile
+```
+
+**Se ainda assim faltar memória** (containers reiniciando, `OOMKilled`), envie um documento
+por vez e confira com `free -h`.
 
 Se o disco voltar a faltar, há duas opções.
 
@@ -288,8 +309,8 @@ reinício automático (`unless-stopped`) para os serviços.
 
 ### Mongo (G6)
 
-Confira primeiro o [tamanho da instância](#tamanho-da-instância): a máquina
-medida em 26/12/2026 não comporta esta versão.
+Já configurado na EC2 atual. Os passos abaixo servem para uma máquina nova; confira
+primeiro o [tamanho da instância](#tamanho-da-instância).
 
 **Antes do primeiro deploy com o Mongo**, crie na EC2 os dois arquivos de
 segredos. Sem eles, o passo `Prepare Mongo on EC2` do workflow para
@@ -407,8 +428,9 @@ sudo docker compose -f docker-compose.prod.yml restart backend
 
 **Memória.** No teste local do Compose de produção (G6/T3), depois de algumas
 perguntas ao chat: backend ~90 MB, Mongo ~200 MB (cache limitado a 0,25 GB),
-frontend ~10 MB: **~300 MB no total**. Medido de novo em 26/12/2026.
-Na EC2, confira com `sudo docker stats --no-stream`.
+frontend ~10 MB: **~300 MB no total**. Na EC2, em 26/12/2026, com pouco uso: backend
+107 MB, Mongo 176 MB, frontend 4 MB (**~290 MB**). Confira com
+`sudo docker stats --no-stream`.
 
 ### Motor do chat e LLM (v1.2)
 

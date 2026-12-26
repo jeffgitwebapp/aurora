@@ -5,9 +5,9 @@ que os gera, e como remontar tudo do zero.
 
 | | |
 |---|---|
-| **Conferido em** | 26/12/2026, no código da branch `feature/v1.2-gestao-usuarios-documentos` e no ambiente local em execução |
+| **Conferido em** | 26/12/2026, no código da branch `feature/v1.2-gestao-usuarios-documentos` e nos ambientes local e da EC2 |
 | **Vale para** | ambiente local (`docker-compose.yml`) e produção (`docker-compose.prod.yml`) |
-| **Produção hoje** | o Mongo **ainda não está na EC2**: veja [Requisitos de máquina](#requisitos-de-máquina) |
+| **Produção hoje** | no ar na EC2 desde 26/12/2026, versão `600d685`. Tem 5 documentos no rascunho e **nenhuma versão publicada**: o chat ainda responde sem fontes |
 
 **Procurando algo específico?**
 
@@ -111,9 +111,9 @@ As versões exatas ficam em `src/backend/uv.lock`; os limites, em `pyproject.tom
 | Processador | com instruções **AVX** (em x86) | exigência do MongoDB desde a versão 5.0 |
 | Software | Docker com Compose v2 | testado com Docker 29.4.0 e Compose 5.1.3 |
 
-> **Na EC2 atual o disco cabe, mas a memória fica quase sem folga.** Medido em
-> 26/12/2026: 4,1 GB de disco livre e 913 MB de memória, sem swap, com 301 MB disponíveis
-> para receber os ~200 MB do Mongo. Veja o que fazer se faltar no
+> **A aplicação cabe na EC2 atual, com folga pequena.** Medido em 26/12/2026, com pouco
+> uso: 913 MB de memória, com 339 MB disponíveis, 500 MB de swap e 3,2 GB de disco livre.
+> Falta medir durante o processamento de documentos: envie **um por vez**. Detalhes no
 > [DEPLOY-EC2.md](./DEPLOY-EC2.md#tamanho-da-instância).
 
 ---
