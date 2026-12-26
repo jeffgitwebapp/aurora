@@ -14,6 +14,12 @@ EC2 com Amazon Linux 2023.
 
 O endereço acima usa HTTP na porta 80. HTTPS ainda não está configurado.
 
+> [!WARNING]
+> **Não publique a versão com MongoDB e ChromaDB (G6) na instância atual.**
+> Medido em 26/12/2026: 913 MB de memória, sem swap, e 584 MB de disco livre. Só
+> a aplicação usa ~1,2 GB, e as imagens não cabem no disco. O site no ar pode
+> cair. Antes, aumente a máquina: veja [Tamanho da instância](#tamanho-da-instância).
+
 ## Arquitetura do deploy
 
 O workflow [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml)
@@ -59,6 +65,30 @@ nem reescreve.
    usado pela aplicação é:
    `ec2-3-137-205-13.us-east-2.compute.amazonaws.com`.
 5. A conexão de administração usa o usuário `ec2-user`.
+
+### Tamanho da instância
+
+| Recurso | Mínimo para a G6 | Recomendado |
+|---|---|---|
+| Memória | 3 GB | 4 GB (por exemplo, `t3.medium`) |
+| Disco | 10 GB livres | volume de 30 GB |
+
+Confira antes do deploy, dentro da EC2 (só consulta):
+
+```bash
+free -h
+df -h /
+```
+
+Ao aumentar uma instância existente:
+
+- Faça antes um **snapshot** do volume.
+- Trocar o tipo exige **parar** a instância: o site fica fora do ar nesse período.
+- Sem um **Elastic IP**, o endereço público muda ao parar e iniciar. Nesse caso,
+  atualize os secrets `EC2_HOST` e `EC2_KNOWN_HOSTS` e os endereços deste guia.
+- Depois de aumentar o volume na AWS, confirme com `df -h /` que o sistema já
+  enxerga o espaço novo; se não, é preciso estender a partição e o sistema de
+  arquivos.
 
 ## 2. Instalar Docker Engine e Docker Compose v2 na EC2
 
@@ -219,6 +249,9 @@ segredos nele. O arquivo Compose de produção define
 reinício automático (`unless-stopped`) para os serviços.
 
 ### Mongo e Chroma (G6)
+
+Confira primeiro o [tamanho da instância](#tamanho-da-instância): a máquina
+medida em 26/12/2026 não comporta esta versão.
 
 **Antes do primeiro deploy com o Mongo**, crie na EC2 os dois arquivos de
 segredos. Sem eles, o passo `Prepare Mongo and Chroma on EC2` do workflow para
