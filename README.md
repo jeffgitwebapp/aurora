@@ -195,7 +195,7 @@ Escolha uma das opções abaixo. As duas opções Docker iniciam o frontend e o 
    docker compose up --build -d
    ```
 
-4. Acompanhe os containers no painel **Containers** do Docker Desktop. O projeto aparece como `aurora`, com os serviços `frontend` e `backend`.
+4. Acompanhe os containers no painel **Containers** do Docker Desktop. O projeto aparece como `aurora`, com os serviços `frontend`, `backend` e `mongo`.
 
 Para consultar logs e parar os serviços pelo terminal:
 
@@ -432,5 +432,5 @@ npm run build
 1. **Conversa anônima só em memória:** as mensagens existem apenas no estado React enquanto a aba estiver aberta. Ao recarregar (F5) ou fechar a página, o histórico é descartado. O frontend não grava a conversa em `localStorage`, `sessionStorage` ou cookies.
 2. **Logs só com metadados:** o `decision_trace` registra motor, modelo, versão da base e do prompt, tokens, duração e ids das fontes. Mensagem, resposta e trechos nunca vão ao log.
 3. **Provedor externo de LLM:** no motor `llm`, a mensagem e os trechos selecionados são enviados ao provedor configurado (Gemini ou Claude). Nos motores `base` e `llm` com `AURORA_KB_SOURCE=mongo` (padrão no Compose), a mensagem também é enviada à API do Gemini para gerar o vetor da busca. No plano gratuito, o Google pode usar esses textos: ative o faturamento antes de receber relatos reais. Só o motor `fixtures`, ou o `base` com `snapshot`, não envia mensagens para fora. Triagem, escopo, small talk, oferta e guardrail de saída nunca usam LLM.
-4. **Área logada em memória do processo:** contas, conversas salvas, diário e plano de segurança ficam na memória do backend (conteúdo cifrado com AES-GCM) e se perdem quando o processo reinicia. Não há banco de dados.
+4. **Área logada no MongoDB:** contas, conversas salvas, diário e plano de segurança ficam gravados no banco, com o conteúdo cifrado (AES-GCM) por uma chave derivada da senha da usuária: quem esquece a senha perde o acesso a ele. As sessões ficam só na memória do backend, então reiniciá-lo exige entrar de novo. Sem `AURORA_MONGODB_URI`, tudo fica em memória e se perde ao reiniciar.
 5. **Regras provisórias:** as listas de triagem, escopo, oferta e relato pessoal são provisórias e dependem de curadoria especializada; a base de conhecimento tem trechos ainda em revisão (por isso as respostas trazem `demo: true`).

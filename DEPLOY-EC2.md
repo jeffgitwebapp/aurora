@@ -15,10 +15,9 @@ EC2 com Amazon Linux 2023.
 O endereço acima usa HTTP na porta 80. HTTPS ainda não está configurado.
 
 > [!WARNING]
-> **Não publique a versão com MongoDB (G6) na instância atual.**
-> Medido em 26/12/2026: 584 MB de disco livre, e a imagem do Mongo sozinha ocupa
-> 1,57 GB. O site no ar pode cair. Antes, resolva o disco: veja
-> [Tamanho da instância](#tamanho-da-instância). Não é preciso trocar a instância.
+> **Antes de publicar a versão com MongoDB (G6), leia
+> [Tamanho da instância](#tamanho-da-instância).** Em 26/12/2026 o disco passou a
+> comportar a versão nova, mas a memória fica quase sem folga.
 
 ## Arquitetura do deploy
 
@@ -34,6 +33,10 @@ Em pushes para `release` (merge do PR `develop` → `release`), o workflow tamb�
 GHCR e atualiza os containers. As imagens implantadas recebem uma tag
 correspondente ao SHA do commit. Tags de release no formato `v*` publicam
 imagens, mas não executam o deploy na EC2.
+
+Depois que a versão nova fica no ar, o workflow apaga da EC2 as imagens que nenhum
+container usa, para o disco não encher. As versões anteriores continuam no GHCR:
+voltar a uma delas exige baixá-la de novo.
 
 Em produção, somente o frontend publica uma porta no host (`80`). O backend
 fica disponível apenas na rede interna do Compose, e o Nginx do frontend
@@ -69,11 +72,24 @@ nem reescreve.
 
 | Recurso | Mínimo para a G6 | Recomendado | EC2 atual (26/12/2026) |
 |---|---|---|---|
-| Memória | 1 GB | 2 GB | 913 MB: a aplicação usa ~300 MB no teste local, então deve caber; confira lá |
-| Disco | 4 GB livres | 8 GB livres | 584 MB livres: **não cabe** |
+| Memória | 1 GB, com swap | 2 GB | 913 MB, sem swap; 301 MB disponíveis com o site atual no ar. O Mongo soma ~200 MB: **deve caber, quase sem folga** |
+| Disco | 4 GB livres | 8 GB livres | 4,1 GB livres (eram 584 MB antes de apagar imagens antigas): **cabe** |
 
 O que ocupa o disco: Mongo 1,57 GB, backend 0,53 GB, frontend 0,07 GB e dados
 iniciais 0,2 GB. A folga é para baixar versões novas e guardar backups.
+
+**Se a memória faltar** (containers reiniciando, `OOMKilled`), crie 1 GB de swap,
+sem custo. Ele usa 1 GB do disco e pode gravar nele partes da memória, inclusive
+mensagens: antes de dados reais, use um volume criptografado.
+
+```bash
+sudo dd if=/dev/zero of=/swapfile bs=1M count=1024
+sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab   # uma vez só
+free -h
+```
+
+Se o disco voltar a faltar, há duas opções.
 
 **Opção 1: aumentar só o disco.** Mantém a instância. Oito GB a mais custam
 cerca de US$ 1 por mês (estimativa; confira o preço da região). O disco pode
@@ -308,7 +324,8 @@ com uma mensagem e a versão que está no ar continua rodando.
    ```
 
    **Sem a `GEMINI_API_KEY` o backend não sobe**, em qualquer motor do chat e
-   mesmo com o Claude como LLM. O workflow não confere essa chave: confira você.
+   mesmo com o Claude como LLM. O workflow confere se a chave está no arquivo e, se
+   faltar, para antes de trocar a versão no ar. Ele não testa se ela é válida.
 
    O Compose já define `AURORA_KB_SOURCE=mongo` e `AURORA_MONGODB_DATABASE`;
    não repita no arquivo.
@@ -460,7 +477,8 @@ Cuidados:
 - **`Host key verification failed`**: confira se `EC2_KNOWN_HOSTS` contém a
   linha completa correspondente ao hostname em `EC2_HOST`, e se a impressão
   digital foi verificada.
-- **`Falta /opt/aurora/mongo.env`** ou **`Falta AURORA_MONGODB_URI em
+- **`Falta /opt/aurora/mongo.env`**, **`Falta AURORA_MONGODB_URI em
+  /opt/aurora/backend.env`** ou **`Falta GEMINI_API_KEY em
   /opt/aurora/backend.env`** no passo `Prepare Mongo on EC2`: crie
   os arquivos como em [Mongo](#mongo-g6) e dispare de novo.
 - **Backend `unhealthy` na primeira subida com o Mongo**: veja
@@ -480,9 +498,9 @@ Cuidados:
 
 - A aplicação está publicada em HTTP, sem TLS. Para uso com domínio ou dados
   reais, configure HTTPS e revise a arquitetura de segurança.
-- A API atual é um protótipo: retorna texto aleatório precedido pelo aviso
-  `ATENÇÃO ISSO NÃO É ACONSELHAMENTO, APENAS TEXTO SIMULADO`, sem analisar a
-  mensagem; não é aconselhamento nem um serviço real de atendimento.
+- A aplicação é uma demonstração: responde com base em fontes curadas, mas parte
+  da base ainda não foi revisada. Não é aconselhamento nem um serviço real de
+  atendimento.
 - O backend não publica sua porta diretamente na internet: ele é acessível
   pela rede interna do Compose através do proxy do frontend.
 - O Mongo também fica só na rede interna do Compose: nunca publique a porta dele.

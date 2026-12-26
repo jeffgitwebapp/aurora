@@ -111,10 +111,10 @@ As versões exatas ficam em `src/backend/uv.lock`; os limites, em `pyproject.tom
 | Processador | com instruções **AVX** (em x86) | exigência do MongoDB desde a versão 5.0 |
 | Software | Docker com Compose v2 | testado com Docker 29.4.0 e Compose 5.1.3 |
 
-> **Falta disco na EC2 atual.** Medido em 26/12/2026: 913 MB de memória, sem swap, e
-> 584 MB de disco livre. A memória deve bastar, mas isso ainda não foi medido lá; o disco
-> não comporta a imagem do Mongo. **Não faça o deploy antes de resolver o disco**: veja as
-> opções no [DEPLOY-EC2.md](./DEPLOY-EC2.md#tamanho-da-instância).
+> **Na EC2 atual o disco cabe, mas a memória fica quase sem folga.** Medido em
+> 26/12/2026: 4,1 GB de disco livre e 913 MB de memória, sem swap, com 301 MB disponíveis
+> para receber os ~200 MB do Mongo. Veja o que fazer se faltar no
+> [DEPLOY-EC2.md](./DEPLOY-EC2.md#tamanho-da-instância).
 
 ---
 

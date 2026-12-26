@@ -217,6 +217,11 @@ jobs:
                echo "Falta AURORA_MONGODB_URI em /opt/aurora/backend.env. Veja DEPLOY-EC2.md." >&2
                exit 1
              fi
+             # Gera os vetores da busca: sem ela o backend novo não sobe e o site cai.
+             if ! sudo grep -q "^GEMINI_API_KEY=.*[[:alnum:]]" /opt/aurora/backend.env; then
+               echo "Falta GEMINI_API_KEY em /opt/aurora/backend.env. Veja DEPLOY-EC2.md." >&2
+               exit 1
+             fi
              sudo install -d -o root -g root -m 755 /opt/aurora/mongo-init
              sudo install -o root -g root -m 644 /tmp/aurora-mongo-init.js /opt/aurora/mongo-init/01-create-app-user.js
              sudo install -d -m 755 /opt/aurora/data /opt/aurora/data/mongo'
@@ -242,3 +247,17 @@ jobs:
              cd /opt/aurora && \
              sudo docker compose -f docker-compose.prod.yml pull && \
              sudo docker compose -f docker-compose.prod.yml up -d --remove-orphans"
+
+      # Só roda se o deploy deu certo (o `up` espera o backend ficar saudável). O Docker
+      # não apaga imagem em uso; as versões anteriores continuam no GHCR. Falhar aqui não
+      # derruba o deploy: a versão nova já está no ar.
+      - name: Remove old images from EC2
+        continue-on-error: true
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/id_ed25519" \
+            -o StrictHostKeyChecking=yes \
+            "ec2-user@$EC2_HOST" \
+            "sudo docker image prune --all --force | tail -n 1; df -h /"
