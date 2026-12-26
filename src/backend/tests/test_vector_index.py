@@ -1,7 +1,6 @@
-"""Contrato da porta VectorIndex, igual para o índice em memória e para o Chroma.
+"""Contrato da porta VectorIndex, igual para memória e Mongo.
 
-O Chroma real só roda com AURORA_TEST_CHROMA_URL definida (marcador `integration`):
-    AURORA_TEST_CHROMA_URL=http://localhost:18000 uv run python -m pytest -m integration
+O Mongo real só roda com AURORA_TEST_MONGODB_URI (marcador `integration`).
 """
 
 import asyncio
@@ -11,8 +10,8 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
 
-import chromadb
 import pytest
+from pymongo import AsyncMongoClient
 
 from aurora_backend.shared.persistence.vector_index import (
     CollectionNotFoundError,
@@ -22,13 +21,17 @@ from aurora_backend.shared.persistence.vector_index import (
     VectorIndexUnavailableError,
     VectorRecord,
 )
-from aurora_backend.shared.persistence.vector_index.chroma import (
-    ChromaConfigurationError,
-    chroma_url_from_env,
-    connect_chroma,
+from aurora_backend.shared.persistence.vector_index.mongo import (
+    COLLECTIONS,
+    VECTORS,
+    MongoVectorIndex,
 )
 
-CHROMA_URL = os.environ.get("AURORA_TEST_CHROMA_URL", "")
+MONGODB_URI = os.environ.get("AURORA_TEST_MONGODB_URI", "")
+needs_mongo = [
+    pytest.mark.integration,
+    pytest.mark.skipif(not MONGODB_URI, reason="AURORA_TEST_MONGODB_URI não definida"),
+]
 
 
 def run(awaitable: Awaitable[Any]) -> Any:
@@ -40,31 +43,41 @@ def unit(*values: float) -> tuple[float, ...]:
     return tuple(value / norm for value in values)
 
 
+@pytest.fixture
+def mongo_database() -> Iterator[str]:
+    """Banco próprio de cada teste, apagado no fim; nunca o banco `aurora`."""
+    database = f"aurora_test_{uuid.uuid4().hex[:12]}"
+    yield database
+    if MONGODB_URI:
+
+        async def drop() -> None:
+            async with AsyncMongoClient(MONGODB_URI) as client:
+                await client.drop_database(database)
+
+        run(drop())
+
+
 @pytest.fixture(
     params=[
         "memory",
-        pytest.param(
-            "chroma",
-            marks=[
-                pytest.mark.integration,
-                pytest.mark.skipif(not CHROMA_URL, reason="AURORA_TEST_CHROMA_URL não definida"),
-            ],
-        ),
+        pytest.param("mongo", marks=needs_mongo),
     ]
 )
-def index_factory(request: pytest.FixtureRequest) -> Iterator[Callable[[], Awaitable[Any]]]:
+def index_factory(
+    request: pytest.FixtureRequest, mongo_database: str
+) -> Iterator[Callable[[], Awaitable[Any]]]:
     async def memory() -> InMemoryVectorIndex:
         return InMemoryVectorIndex()
 
-    async def chroma() -> VectorIndex:
-        return await connect_chroma({"AURORA_CHROMA_URL": CHROMA_URL})
+    async def mongo() -> VectorIndex:
+        return MongoVectorIndex(AsyncMongoClient(MONGODB_URI)[mongo_database])
 
-    yield memory if request.param == "memory" else chroma
+    yield memory if request.param == "memory" else mongo
 
 
 @pytest.fixture
 def name() -> str:
-    # Nome único: os testes do Chroma real não colidem nem dependem de limpeza anterior.
+    # Nome único: os testes não colidem nem dependem de limpeza anterior.
     return f"kb_test_{uuid.uuid4().hex[:12]}"
 
 
@@ -192,45 +205,90 @@ def test_invalid_metadata_type_is_rejected() -> None:
         run(body())
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("http://chroma:8000", ("chroma", 8000, False)),
-        ("http://localhost:18000/", ("localhost", 18000, False)),
-        ("https://vetores.exemplo", ("vetores.exemplo", 443, True)),
-    ],
-)
-def test_chroma_url_parsing(value: str, expected: tuple[str, int, bool]) -> None:
-    assert chroma_url_from_env({"AURORA_CHROMA_URL": value}) == expected
+# --- só do Mongo ----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("value", ["", "chroma:8000", "ftp://chroma"])
-def test_invalid_chroma_url_prevents_startup(value: str) -> None:
-    with pytest.raises(ChromaConfigurationError):
-        chroma_url_from_env({"AURORA_CHROMA_URL": value})
+def mongo_scenario(database: str, body: Callable[[Any], Awaitable[Any]]) -> Any:
+    async def go() -> Any:
+        async with AsyncMongoClient(MONGODB_URI) as client:
+            return await body(client[database])
+
+    return run(go())
 
 
-def test_unreachable_chroma_is_fail_closed() -> None:
-    with pytest.raises(VectorIndexUnavailableError):
-        run(connect_chroma({"AURORA_CHROMA_URL": "http://127.0.0.1:9"}, attempts=1))
+def _mongo_test(function: Callable[..., None]) -> Callable[..., None]:
+    for mark in needs_mongo:
+        function = mark(function)
+    return function
 
 
-def test_connect_retries_while_chroma_starts(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
+@_mongo_test
+def test_mongo_query_sees_every_write_even_from_another_process(mongo_database: str) -> None:
+    async def body(database: Any) -> Any:
+        chat, script = MongoVectorIndex(database), MongoVectorIndex(database)
+        await chat.ensure_collection("kb_draft", 3)
+        await chat.upsert("kb_draft", RECORDS)
+        seen = [await chat.query("kb_draft", unit(1, 0, 0), limit=1)]
+        await script.upsert("kb_draft", (VectorRecord("novo", unit(1, 0, 0)),))
+        await script.delete("kb_draft", ("lei#147b",))
+        seen.append(await chat.query("kb_draft", unit(1, 0, 0), limit=1))
+        await script.delete_collection("kb_draft")
+        await script.ensure_collection("kb_draft", 3)
+        seen.append(await chat.query("kb_draft", unit(1, 0, 0), limit=1))
+        return [[match.id for match in matches] for matches in seen]
 
-    class Client:
-        async def heartbeat(self) -> int:
-            return 1
+    assert mongo_scenario(mongo_database, body) == [["lei#147b"], ["novo"], []]
 
-    async def fake_client(**_: Any) -> Client:
-        calls.append("tentativa")
-        if len(calls) < 3:
-            raise ConnectionRefusedError("ainda subindo")
-        return Client()
 
-    monkeypatch.setattr(chromadb, "AsyncHttpClient", fake_client)
+@_mongo_test
+def test_mongo_reads_vectors_again_only_after_a_write(
+    mongo_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aurora_backend.shared.persistence.vector_index import mongo as adapter
 
-    index = run(connect_chroma({"AURORA_CHROMA_URL": "http://chroma:8000"}, delay_seconds=0))
+    loads: list[int] = []
+    build = adapter._build_matrix
+    monkeypatch.setattr(
+        adapter, "_build_matrix", lambda stamp, found: loads.append(1) or build(stamp, found)
+    )
 
-    assert len(calls) == 3
-    assert index is not None
+    async def body(database: Any) -> None:
+        index = MongoVectorIndex(database)
+        await index.ensure_collection("kb_draft", 3)
+        await index.upsert("kb_draft", RECORDS)
+        await asyncio.gather(*(index.query("kb_draft", unit(1, 0, 0), 1) for _ in range(5)))
+        assert len(loads) == 1
+        await index.upsert("kb_draft", RECORDS[:1])
+        await index.query("kb_draft", unit(1, 0, 0), 1)
+        assert len(loads) == 2
+
+    mongo_scenario(mongo_database, body)
+
+
+@_mongo_test
+def test_mongo_collections_do_not_mix_and_leftovers_are_dropped(mongo_database: str) -> None:
+    async def body(database: Any) -> Any:
+        index = MongoVectorIndex(database)
+        for name in ("kb_draft", "kb_v0_03"):
+            await index.ensure_collection(name, 3)
+            await index.upsert(name, RECORDS)
+        await index.delete("kb_draft", ("lei#147b",))
+        kept = await index.count("kb_v0_03")
+        # Exclusão interrompida: o registro da coleção saiu, os vetores ficaram.
+        await database[COLLECTIONS].delete_one({"_id": "kb_draft"})
+        await index.ensure_collection("kb_draft", 3)
+        return kept, await index.count("kb_draft"), await database[VECTORS].count_documents({})
+
+    assert mongo_scenario(mongo_database, body) == (3, 0, 3)
+
+
+def test_mongo_down_is_fail_closed_without_leaking_the_uri() -> None:
+    async def body() -> None:
+        uri = "mongodb://app:segredo@127.0.0.1:9/?serverSelectionTimeoutMS=300"
+        async with AsyncMongoClient(uri) as client:
+            await MongoVectorIndex(client["aurora"]).query("kb_draft", (1.0,), limit=1)
+
+    with pytest.raises(VectorIndexUnavailableError) as error:
+        run(body())
+    assert "127.0.0.1" not in str(error.value)
+    assert "segredo" not in str(error.value)

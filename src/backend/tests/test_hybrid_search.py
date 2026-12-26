@@ -2,12 +2,13 @@
 
 import asyncio
 import os
-import random
+import uuid
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pymongo import AsyncMongoClient
 
 from aurora_backend.contexts.conversation.services.embedding_model.port import (
     EmbeddingModelUnavailableError,
@@ -218,16 +219,16 @@ def test_extra_searches_of_the_agent_are_hybrid_too() -> None:
     asyncio.run(go())
 
 
-CHROMA_URL = os.environ.get("AURORA_TEST_CHROMA_URL", "")
+MONGODB_URI = os.environ.get("AURORA_TEST_MONGODB_URI", "")
 MODEL_DIR = os.environ.get("AURORA_TEST_EMBEDDING_MODEL_DIR", "")
 
 
 @pytest.mark.integration
 @pytest.mark.skipif(
-    not (CHROMA_URL and MODEL_DIR),
-    reason="AURORA_TEST_CHROMA_URL e AURORA_TEST_EMBEDDING_MODEL_DIR não definidas",
+    not (MONGODB_URI and MODEL_DIR),
+    reason="AURORA_TEST_MONGODB_URI e AURORA_TEST_EMBEDDING_MODEL_DIR não definidas",
 )
-def test_real_e5_and_chroma_find_a_paraphrase_without_common_words() -> None:
+def test_real_e5_and_mongo_find_a_paraphrase_without_common_words() -> None:
     from aurora_backend.contexts.conversation.services.embedding_model.factory import (
         EmbeddingSettings,
         create_embedding_model,
@@ -235,15 +236,17 @@ def test_real_e5_and_chroma_find_a_paraphrase_without_common_words() -> None:
     from aurora_backend.contexts.knowledge_admin.services.processing.service import (
         passage_texts,
     )
-    from aurora_backend.shared.persistence.vector_index.chroma import connect_chroma
+    from aurora_backend.shared.persistence.vector_index.mongo import MongoVectorIndex
 
-    version_id = f"v9.{random.randint(10, 99)}"
+    database = f"aurora_test_{uuid.uuid4().hex[:12]}"
+    version_id = "v9.10"
     collection = vector_collection_for(version_id)
     chunks = (*V1, NEW)
     question = "ele fica olhando meu whatsapp escondido"
 
     async def body() -> Any:
-        index = await connect_chroma({"AURORA_CHROMA_URL": CHROMA_URL})
+        client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(MONGODB_URI)
+        index = MongoVectorIndex(client[database])
         model = create_embedding_model(EmbeddingSettings(Path(MODEL_DIR)))
         repository = InMemoryDocumentRepository()
         await publish(repository, version_id, chunks)  # mesmo modelo: e5-small
@@ -261,7 +264,8 @@ def test_real_e5_and_chroma_find_a_paraphrase_without_common_words() -> None:
             bm25_only = KnowledgeBaseService(PublishedVersionSource(repository))
             return await hybrid.candidates(question), await bm25_only.candidates(question)
         finally:
-            await index.delete_collection(collection)
+            await client.drop_database(database)
+            await client.close()
 
     hybrid, bm25_only = asyncio.run(body())
     assert NEW.id in [c.chunk.id for c in hybrid[:3]]

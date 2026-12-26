@@ -1,8 +1,10 @@
-"""Reconstrução do índice vetorial a partir do Mongo (G3/T7, seção 5.2).
+"""Reconstrução do índice vetorial a partir dos trechos (G3/T7, seção 5.2).
 
-O Chroma é derivado: se o volume dele se perder, os trechos de cada versão e do
-rascunho continuam no Mongo. Isto recria cada coleção do zero, com o modelo atual:
-versão feita com outro modelo é pulada (os vetores não seriam comparáveis).
+Os vetores são derivados: se faltarem, os trechos de cada versão e do rascunho bastam
+para refazê-los. Isto recria cada coleção do zero, com o modelo atual: versão feita com
+outro modelo é pulada (os vetores não seriam comparáveis).
+
+`rebuild_missing_vectors` roda na subida e refaz só as coleções ausentes ou incompletas.
 """
 
 import logging
@@ -84,4 +86,29 @@ async def rebuild_vector_index(
             )
         LOGGER.info("aurora.rebuild: %s → %s com %d vetores", scope, collection, len(pending))
         results.append(RebuildResult(scope, collection, len(pending)))
+    return results
+
+
+async def rebuild_missing_vectors(
+    repository: DocumentRepository, index: VectorIndex, model: EmbeddingModel
+) -> list[RebuildResult]:
+    """Refaz as coleções ausentes ou com menos vetores do que os trechos pedem."""
+    existing = set(await index.list_collections())
+    targets = [(DRAFT_SCOPE, DRAFT_COLLECTION)]
+    targets += [(v.id, v.vector_collection) for v in await repository.list_versions()]
+    missing = set()
+    for scope, collection in targets:
+        expected = sum(
+            len(passage_texts(stored.chunk)) for stored in await repository.list_chunks(scope)
+        )
+        stored_vectors = await index.count(collection) if collection in existing else 0
+        if stored_vectors < expected:
+            missing.add(scope)
+    if not missing:
+        return []
+    LOGGER.info("aurora.rebuild: faltam vetores em %s; gerando", ", ".join(sorted(missing)))
+    results = await rebuild_vector_index(repository, index, model, scopes=missing)
+    for result in results:
+        if result.skipped_reason:
+            LOGGER.warning("aurora.rebuild: %s pulada (%s)", result.scope, result.skipped_reason)
     return results

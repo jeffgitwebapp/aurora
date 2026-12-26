@@ -1,7 +1,7 @@
 # Senhas do docker-compose.yml local (o modelo é .env.example)
 /.env
 
-# Dados locais do Mongo e do Chroma, se guardados dentro do repositório
+# Dados locais do Mongo, se guardados dentro do repositório
 /data/
 
 # Backups do Mongo gerados por infra/mongo/backup.sh

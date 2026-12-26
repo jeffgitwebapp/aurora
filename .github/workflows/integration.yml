@@ -1,6 +1,6 @@
-name: Integration tests (Mongo, Chroma, embedding model)
+name: Integration tests (Mongo, embedding model)
 
-# Testes marcados com `integration`: Mongo e Chroma reais como serviços e o modelo
+# Testes marcados com `integration`: Mongo real como serviço e o modelo
 # multilingual-e5-small baixado na revisão fixada (com cache). Não publica nada.
 on:
   workflow_dispatch:
@@ -36,15 +36,9 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-      chroma:
-        # Sem health-cmd: a imagem não tem curl/wget; os testes esperam o servidor.
-        image: chromadb/chroma:1.5.9
-        ports:
-          - 8000:8000
     env:
       AURORA_REQUIRE_INTEGRATION: "1"
       AURORA_TEST_MONGODB_URI: mongodb://root:ci-only-root-password@localhost:27017/?authSource=admin
-      AURORA_TEST_CHROMA_URL: http://localhost:8000
       AURORA_TEST_EMBEDDING_MODEL_DIR: ${{ github.workspace }}/.models/multilingual-e5-small
     steps:
       - name: Check out repository

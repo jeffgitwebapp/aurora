@@ -46,7 +46,7 @@ FORM = {
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    async def vector_search() -> VectorSearch:
+    async def vector_search(_: object) -> VectorSearch:
         return VectorSearch(FakeEmbedding(), InMemoryVectorIndex())  # type: ignore[arg-type]
 
     app = create_app(
@@ -315,7 +315,7 @@ def test_audit_has_metadata_only(client: TestClient) -> None:
 
 
 def test_routes_are_503_without_vector_search() -> None:
-    async def none() -> None:
+    async def none(_: object) -> None:
         return None
 
     app = create_app(lifespan=infrastructure_lifespan(lambda: None, load_vector_search=none))

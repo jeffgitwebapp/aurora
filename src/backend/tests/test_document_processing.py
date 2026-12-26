@@ -1,7 +1,7 @@
 """Gestão da base (G3/T3): extração e vetores em segundo plano, com reaproveitamento.
 
-Em memória com um modelo falso; com AURORA_TEST_CHROMA_URL e
-AURORA_TEST_EMBEDDING_MODEL_DIR, também com o e5 e o Chroma reais.
+Em memória com um modelo falso; com AURORA_TEST_MONGODB_URI e
+AURORA_TEST_EMBEDDING_MODEL_DIR, também com o e5 e o Mongo reais.
 """
 
 import asyncio
@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pymongo import AsyncMongoClient
 
 from aurora_backend.contexts.conversation.services.knowledge_base.models import KnowledgeChunk
 from aurora_backend.contexts.knowledge_admin.services.documents.memory_repository import (
@@ -42,7 +43,7 @@ from knowledge_fakes import FakeEmbedding, extract_here
 
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 BASE = Path(__file__).resolve().parents[3] / "docs" / "aurora-base-rag" / "v0.03"
-CHROMA_URL = os.environ.get("AURORA_TEST_CHROMA_URL", "")
+MONGODB_URI = os.environ.get("AURORA_TEST_MONGODB_URI", "")
 MODEL_DIR = os.environ.get("AURORA_TEST_EMBEDDING_MODEL_DIR", "")
 METADATA = DocumentMetadata(
     title="Guia de atendimento",
@@ -394,20 +395,22 @@ def test_queue_resumes_pending_documents_and_survives_errors() -> None:
 
 @pytest.mark.integration
 @pytest.mark.skipif(
-    not (CHROMA_URL and MODEL_DIR),
-    reason="AURORA_TEST_CHROMA_URL e AURORA_TEST_EMBEDDING_MODEL_DIR não definidas",
+    not (MONGODB_URI and MODEL_DIR),
+    reason="AURORA_TEST_MONGODB_URI e AURORA_TEST_EMBEDDING_MODEL_DIR não definidas",
 )
-def test_real_model_and_chroma_with_the_child_process_extraction() -> None:
+def test_real_model_and_mongo_with_the_child_process_extraction() -> None:
     from aurora_backend.contexts.conversation.services.embedding_model.factory import (
         EmbeddingSettings,
         create_embedding_model,
     )
-    from aurora_backend.shared.persistence.vector_index.chroma import connect_chroma
+    from aurora_backend.shared.persistence.vector_index.mongo import MongoVectorIndex
 
-    collection = f"kb_test_{uuid.uuid4().hex[:10]}"
+    database = f"aurora_test_{uuid.uuid4().hex[:12]}"
+    collection = "kb_draft"
 
     async def body() -> Any:
-        index = await connect_chroma({"AURORA_CHROMA_URL": CHROMA_URL})
+        client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(MONGODB_URI)
+        index = MongoVectorIndex(client[database])
         model = create_embedding_model(EmbeddingSettings(Path(MODEL_DIR)))
         repository, files = InMemoryDocumentRepository(), InMemoryDocumentFiles()
         processor = DocumentProcessor(repository, files, model, index, collection=collection)
@@ -423,7 +426,8 @@ def test_real_model_and_chroma_with_the_child_process_extraction() -> None:
             matches = await index.query(collection, query, 1)
             return first, again, matches
         finally:
-            await index.delete_collection(collection)
+            await client.drop_database(database)
+            await client.close()
 
     first, again, (best,) = run(body)
 

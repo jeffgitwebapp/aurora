@@ -225,7 +225,7 @@ def test_disabling_and_flag_changes_apply_on_the_next_call() -> None:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    async def no_vector_search() -> None:
+    async def no_vector_search(_: object) -> None:
         return None
 
     app = create_app(

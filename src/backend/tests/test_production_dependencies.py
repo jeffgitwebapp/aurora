@@ -86,7 +86,5 @@ def test_guard_detects_dev_only_packages() -> None:
     assert "httpx2" in allowed
     assert "pytest" not in allowed
     assert "ruff" not in allowed
-    # httpx passou a ser de produção com o chromadb-client (G1/T3), que o usa por baixo.
-    assert "httpx" in allowed
     # Envio de documentos (G3/T2): Markdown Aurora, PDF e Word.
     assert {"pyyaml", "pypdf", "python-docx"} <= allowed

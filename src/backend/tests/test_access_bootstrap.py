@@ -116,7 +116,7 @@ def test_missing_admin_permission_is_recreated_as_pending() -> None:
 
 
 def test_app_without_mongo_seeds_access_in_memory(caplog: pytest.LogCaptureFixture) -> None:
-    async def no_vector_search() -> None:
+    async def no_vector_search(_: object) -> None:
         return None
 
     app = create_app(

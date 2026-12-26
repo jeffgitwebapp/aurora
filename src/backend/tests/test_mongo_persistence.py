@@ -94,6 +94,7 @@ def test_index_plan_matches_the_collections_of_the_plan() -> None:
         "reporter_records",
         "documents",
         "chunks",
+        "chunk_vectors",
         "audit_log",
     }
     assert by_name["users_login_unique"].unique
@@ -136,7 +137,7 @@ def test_ensure_indexes_creates_every_index_with_fixed_names() -> None:
 # --- subida e desligamento do app ----------------------------------------------------
 
 
-async def no_vector_search() -> None:
+async def no_vector_search(_: object) -> None:
     return None
 
 

@@ -1,7 +1,7 @@
 """Porta do índice vetorial: coleções de vetores com busca por similaridade de cosseno.
 
-O índice é **derivado**: o texto e os metadados completos dos trechos ficam no Mongo, e
-tudo aqui pode ser reconstruído a partir dele. Cada versão publicada da base tem a sua
+O índice é **derivado**: o texto e os metadados completos dos trechos ficam em `chunks`,
+e tudo aqui pode ser reconstruído a partir deles. Cada versão publicada da base tem a sua
 coleção (`kb_v0_04`, …) e os rascunhos ficam em `kb_draft` (seção 5.2 do plano).
 """
 

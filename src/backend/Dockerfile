@@ -29,7 +29,7 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 
 COPY --from=embedding-model /models /app/models
-# Manutenção: recriar o Chroma a partir do Mongo (G3/T7).
+# Manutenção: recriar os vetores a partir dos trechos (G3/T7).
 COPY scripts/rebuild_vector_index.py ./scripts/rebuild_vector_index.py
 
 # O backend nunca baixa nada em execução (O-02): o modelo já está na imagem.

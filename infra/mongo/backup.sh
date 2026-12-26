@@ -8,8 +8,8 @@
 # Roda o mongodump dentro do container `mongo` com o usuário root, cuja senha já está no
 # ambiente do container: nenhuma senha passa pela linha de comando do host.
 # Só os dados do banco `aurora`; o usuário `aurora_app` é recriado em cada máquina pelo
-# script de init com a senha do .env dela. O Chroma não entra: é reconstruído a partir do
-# Mongo (scripts/rebuild_vector_index.py, fase G3).
+# script de init com a senha do .env dela. Os vetores vão junto
+# (coleções `chunk_vectors` e `vector_collections`).
 set -eu
 
 COMPOSE=${AURORA_COMPOSE:-docker compose}

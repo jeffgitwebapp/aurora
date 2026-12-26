@@ -15,7 +15,7 @@ EC2 com Amazon Linux 2023.
 O endereço acima usa HTTP na porta 80. HTTPS ainda não está configurado.
 
 > [!WARNING]
-> **Não publique a versão com MongoDB e ChromaDB (G6) na instância atual.**
+> **Não publique a versão com MongoDB (G6) na instância atual.**
 > Medido em 26/12/2026: 913 MB de memória, sem swap, e 584 MB de disco livre. Só
 > a aplicação usa ~1,2 GB, e as imagens não cabem no disco. O site no ar pode
 > cair. Antes, aumente a máquina: veja [Tamanho da instância](#tamanho-da-instância).
@@ -40,10 +40,9 @@ fica disponível apenas na rede interna do Compose, e o Nginx do frontend
 encaminha as chamadas `/api/` para ele.
 
 Desde a G6, o Compose de produção também sobe o **MongoDB** (documentos da base,
-versões publicadas, acessos e auditoria) e o **ChromaDB** (vetores da busca),
-os dois **sem porta no host**. Os dados ficam em `/opt/aurora/data/mongo` e
-`/opt/aurora/data/chroma`; as senhas ficam em arquivos criados à mão na EC2
-(veja [Mongo e Chroma](#mongo-e-chroma-g6)), que o workflow confere mas nunca lê
+versões publicadas, vetores da busca, acessos e auditoria), **sem porta no
+host**. Os dados ficam em `/opt/aurora/data/mongo`; as senhas ficam em arquivos criados à mão na EC2
+(veja [Mongo](#mongo-g6)), que o workflow confere mas nunca lê
 nem reescreve.
 
 ## 1. Criar ou preparar a instância EC2
@@ -248,13 +247,13 @@ imagens e a tag do commit implantado. Ele é reescrito a cada deploy: não guard
 segredos nele. O arquivo Compose de produção define
 reinício automático (`unless-stopped`) para os serviços.
 
-### Mongo e Chroma (G6)
+### Mongo (G6)
 
 Confira primeiro o [tamanho da instância](#tamanho-da-instância): a máquina
 medida em 26/12/2026 não comporta esta versão.
 
 **Antes do primeiro deploy com o Mongo**, crie na EC2 os dois arquivos de
-segredos. Sem eles, o passo `Prepare Mongo and Chroma on EC2` do workflow para
+segredos. Sem eles, o passo `Prepare Mongo on EC2` do workflow para
 com uma mensagem e a versão que está no ar continua rodando.
 
 1. Gere duas senhas só com letras e números (a do `aurora_app` entra numa URI):
@@ -283,8 +282,8 @@ com uma mensagem e a versão que está no ar continua rodando.
    AURORA_MONGODB_URI=mongodb://aurora_app:<senha do aurora_app>@mongo:27017/aurora?authSource=aurora
    ```
 
-   O Compose já define `AURORA_KB_SOURCE=mongo`, `AURORA_MONGODB_DATABASE` e
-   `AURORA_CHROMA_URL`; não repita no arquivo.
+   O Compose já define `AURORA_KB_SOURCE=mongo` e `AURORA_MONGODB_DATABASE`;
+   não repita no arquivo.
 
 4. Dispare o workflow (merge na `release` ou **Run workflow** escolhendo a
    branch). O workflow copia o script que cria o `aurora_app`
@@ -329,8 +328,7 @@ backend nem entram na auditoria. As coleções de acesso guardam hash e salt das
 senhas, nunca a senha.
 
 **Backup e restauração.** O backup inclui os originais enviados (ficam no
-próprio Mongo, em GridFS). O Chroma não precisa de backup: os vetores são
-refeitos a partir do Mongo.
+próprio Mongo, em GridFS) e os vetores.
 
 ```bash
 cd /opt/aurora
@@ -342,13 +340,14 @@ sudo docker compose -f docker-compose.prod.yml exec -T mongo \
 # Restaurar (substitui o banco aurora):
 sudo cat /opt/aurora/backups/<arquivo>.archive.gz | sudo docker compose -f docker-compose.prod.yml exec -T mongo \
   sh -c 'mongorestore -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --drop --archive --gzip'
-sudo docker compose -f docker-compose.prod.yml exec backend python scripts/rebuild_vector_index.py
+sudo docker compose -f docker-compose.prod.yml restart backend
 ```
 
 Copie os backups para fora da EC2 (por `scp`) e guarde-os com o mesmo cuidado
 das senhas.
 
-**Recriar os vetores** (Chroma perdido ou trocado):
+**Recriar os vetores.** O backend gera na subida os que faltarem. Para refazer
+todos:
 
 ```bash
 sudo docker compose -f docker-compose.prod.yml exec backend python scripts/rebuild_vector_index.py
@@ -356,7 +355,7 @@ sudo docker compose -f docker-compose.prod.yml exec backend python scripts/rebui
 
 **Memória.** No teste local do Compose de produção (G6/T3), depois de algumas
 perguntas ao chat: backend com o modelo de embeddings ~1 GB, Mongo ~170 MB
-(cache limitado a 0,25 GB), Chroma ~30 MB, frontend ~10 MB: **~1,2 GB no total**.
+(cache limitado a 0,25 GB), frontend ~10 MB: **~1,2 GB no total**.
 Na EC2, confira com `sudo docker stats --no-stream`.
 
 ### Motor do chat e LLM (v1.2)
@@ -430,8 +429,8 @@ Cuidados:
   linha completa correspondente ao hostname em `EC2_HOST`, e se a impressão
   digital foi verificada.
 - **`Falta /opt/aurora/mongo.env`** ou **`Falta AURORA_MONGODB_URI em
-  /opt/aurora/backend.env`** no passo `Prepare Mongo and Chroma on EC2`: crie
-  os arquivos como em [Mongo e Chroma](#mongo-e-chroma-g6) e dispare de novo.
+  /opt/aurora/backend.env`** no passo `Prepare Mongo on EC2`: crie
+  os arquivos como em [Mongo](#mongo-g6) e dispare de novo.
 - **Backend `unhealthy` na primeira subida com o Mongo**: veja
   `logs backend`. `Authentication failed` indica senha diferente entre
   `mongo.env` e a URI do `backend.env`; como o `aurora_app` só é criado com a
@@ -450,8 +449,7 @@ Cuidados:
   mensagem; não é aconselhamento nem um serviço real de atendimento.
 - O backend não publica sua porta diretamente na internet: ele é acessível
   pela rede interna do Compose através do proxy do frontend.
-- Mongo e Chroma também ficam só na rede interna do Compose. O Chroma 1.x não
-  tem autenticação própria: nunca publique a porta dele.
+- O Mongo também fica só na rede interna do Compose: nunca publique a porta dele.
 - As senhas da equipe passam em HTTP (risco aceito para a demonstração, GD-03);
   troque a senha `admin` logo após a primeira subida.
 - Proteja a chave SSH e o token do GHCR, rotacione-os se forem expostos e

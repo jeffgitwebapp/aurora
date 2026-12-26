@@ -1,4 +1,4 @@
-"""Índice vetorial (porta) com adaptadores Chroma e em memória."""
+"""Índice vetorial (porta) com adaptadores Mongo e em memória."""
 
 from aurora_backend.shared.persistence.vector_index.memory import InMemoryVectorIndex
 from aurora_backend.shared.persistence.vector_index.port import (

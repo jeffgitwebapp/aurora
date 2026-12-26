@@ -46,9 +46,9 @@ aurora/
 ├── skills/                             # Competências necessárias e especificações por skill
 │   └── lista_skills.md                 # Índice das skills por fase do projeto
 ├── docker-compose.yml                  # Execução local (portas só em 127.0.0.1)
-├── docker-compose.prod.yml             # Produção na EC2 (frontend na porta 80; backend, Mongo e Chroma só na rede interna)
+├── docker-compose.prod.yml             # Produção na EC2 (frontend na porta 80; backend e Mongo só na rede interna)
 ├── DEPLOY-EC2.md                       # Guia de deploy
-├── BASE-VETORIAL.md                    # MongoDB, ChromaDB, vetores e como remontar o ambiente
+├── BASE-VETORIAL.md                    # MongoDB, vetores e como remontar o ambiente
 ├── src/                                # Código-fonte da aplicação
 │   ├── backend/                        # FastAPI + uv (Python 3.12+)
 │   │   ├── pyproject.toml / uv.lock / Dockerfile
@@ -273,11 +273,11 @@ Crie o environment **`production`** em **Settings → Environments** e cadastre 
 
 Não coloque a chave SSH ou o token no repositório, no workflow ou em mensagens. Para obter a entrada de `EC2_KNOWN_HOSTS`, use `ssh-keyscan` e confirme a impressão digital da chave por um canal confiável antes de cadastrá-la. Se o SSH da instância não puder aceitar conexões dos runners do GitHub de forma restrita, use um runner com IP de saída fixo ou AWS Systems Manager em vez de abrir a porta 22 para a internet.
 
-Depois de adicionar os secrets, faça o merge de um PR de `develop` para `release`. Acompanhe o workflow em **Actions**; após a publicação, a aplicação ficará em `http://ec2-3-137-205-13.us-east-2.compute.amazonaws.com`. O Compose de produção publica apenas o frontend na porta 80 e mantém backend, MongoDB e ChromaDB acessíveis só pela rede interna; os dados ficam em `/opt/aurora/data` e as senhas do Mongo em `/opt/aurora/mongo.env` e `/opt/aurora/backend.env`, criados à mão na EC2 antes do deploy (ver [Mongo e Chroma](./DEPLOY-EC2.md#mongo-e-chroma-g6)). O arquivo [`docker-compose.prod.yml`](./docker-compose.prod.yml) é separado do Compose local para preservar a execução de desenvolvimento.
+Depois de adicionar os secrets, faça o merge de um PR de `develop` para `release`. Acompanhe o workflow em **Actions**; após a publicação, a aplicação ficará em `http://ec2-3-137-205-13.us-east-2.compute.amazonaws.com`. O Compose de produção publica apenas o frontend na porta 80 e mantém backend e MongoDB acessíveis só pela rede interna; os dados ficam em `/opt/aurora/data` e as senhas do Mongo em `/opt/aurora/mongo.env` e `/opt/aurora/backend.env`, criados à mão na EC2 antes do deploy (ver [Mongo](./DEPLOY-EC2.md#mongo-g6)). O arquivo [`docker-compose.prod.yml`](./docker-compose.prod.yml) é separado do Compose local para preservar a execução de desenvolvimento.
 
 Para o passo a passo completo da instância, Docker/Compose, SSH, GHCR, secrets e publicação, consulte o [guia de deploy na EC2](./DEPLOY-EC2.md).
 
-Para entender o MongoDB, o ChromaDB e a base vetorial, montar o ambiente do zero, consultar o banco e fazer backup, consulte [BASE-VETORIAL.md](./BASE-VETORIAL.md).
+Para entender o MongoDB e a base vetorial, montar o ambiente do zero, consultar o banco e fazer backup, consulte [BASE-VETORIAL.md](./BASE-VETORIAL.md).
 
 > [!TIP]
 > **Resolução de problema no Windows / OneDrive:**  
@@ -367,7 +367,7 @@ O backend decide o que responder; o frontend só exibe o texto de `reply`, as fo
 | `AURORA_LLM_MODEL` | padrão `gemini-3.5-flash-lite` | Modelo do provedor (ex.: `claude-opus-5-5`) |
 | `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` | chave | Chave do provedor escolhido; nunca no repositório |
 | `AURORA_AGENTIC_SEARCH` | `false` (padrão), `true` | Só no motor `llm`: o LLM pode pedir até 2 buscas extras com termos técnicos quando a mensagem usa palavras do dia a dia |
-| `AURORA_KB_SOURCE` | `snapshot` (padrão no código), `mongo` (padrão no `docker-compose.yml`) | Só nos motores `base` e `llm` (nas fixtures é ignorada). `snapshot`: a base do código, busca BM25. `mongo`: a versão ativa publicada pela equipe em `/api/knowledge/versions`, busca BM25 + vetores (RRF); publicar ou ativar outra versão vale na mensagem seguinte. Exige `AURORA_MONGODB_URI` e `AURORA_CHROMA_URL`; sem eles o backend não sobe, e sem versão ativa o chat responde 503 |
+| `AURORA_KB_SOURCE` | `snapshot` (padrão no código), `mongo` (padrão no `docker-compose.yml`) | Só nos motores `base` e `llm` (nas fixtures é ignorada). `snapshot`: a base do código, busca BM25. `mongo`: a versão ativa publicada pela equipe em `/api/knowledge/versions`, busca BM25 + vetores (RRF); publicar ou ativar outra versão vale na mensagem seguinte. Exige `AURORA_MONGODB_URI`; sem ela o backend não sobe, e sem versão ativa o chat responde 503 |
 
 Valor inválido ou chave ausente impedem a subida do backend; não há troca silenciosa de motor. O log de subida mostra o motor ativo (`aurora.chat_engine: ...`).
 

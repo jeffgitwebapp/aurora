@@ -55,6 +55,11 @@ INDEXES: tuple[IndexSpec, ...] = (
     IndexSpec("chunks", "chunks_kb_version", (("kb_version", ASCENDING),)),
     IndexSpec("chunks", "chunks_document_id", (("document_id", ASCENDING),)),
     IndexSpec("chunks", "chunks_content_hash", (("content_hash", ASCENDING),)),
+    IndexSpec(
+        "chunk_vectors",
+        "chunk_vectors_collection_record",
+        (("collection", ASCENDING), ("record_id", ASCENDING)),
+    ),
     # A versão ativa é o ponteiro `kb_state/active`, trocado com uma escrita só (G3/T1);
     # o índice parcial `kb_versions_single_active` da G1 saiu com essa mudança.
     IndexSpec("audit_log", "audit_log_at", (("at", DESCENDING),)),

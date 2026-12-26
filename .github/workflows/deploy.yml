@@ -198,7 +198,7 @@ jobs:
             infra/mongo/init/01-create-app-user.js \
             "ec2-user@$EC2_HOST:/tmp/aurora-mongo-init.js"
 
-      - name: Prepare Mongo and Chroma on EC2
+      - name: Prepare Mongo on EC2
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
         run: |
@@ -219,7 +219,7 @@ jobs:
              fi
              sudo install -d -o root -g root -m 755 /opt/aurora/mongo-init
              sudo install -o root -g root -m 644 /tmp/aurora-mongo-init.js /opt/aurora/mongo-init/01-create-app-user.js
-             sudo install -d -m 755 /opt/aurora/data /opt/aurora/data/mongo /opt/aurora/data/chroma'
+             sudo install -d -m 755 /opt/aurora/data /opt/aurora/data/mongo'
 
       - name: Deploy images to EC2
         env:

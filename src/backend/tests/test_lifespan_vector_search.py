@@ -1,9 +1,10 @@
-"""Subida com busca vetorial (modelo local + Chroma) e o modelo embutido na imagem."""
+"""Subida com busca vetorial (modelo local + vetores no Mongo) e o modelo embutido na imagem."""
 
 import asyncio
 import logging
 import re
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +19,7 @@ from aurora_backend.contexts.conversation.services.embedding_model.local_e5 impo
 )
 from aurora_backend.lifespan import VectorSearch, infrastructure_lifespan, open_vector_search
 from aurora_backend.main import create_app
+from aurora_backend.shared.persistence.mongo import MongoConnection
 from aurora_backend.shared.persistence.vector_index import InMemoryVectorIndex
 
 DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
@@ -29,21 +31,24 @@ class LoadedModel:
     dimensions = 384
 
 
-def test_without_chroma_url_the_model_is_not_loaded() -> None:
-    assert asyncio.run(open_vector_search({"AURORA_EMBEDDING_MODEL_DIR": "/nao/existe"})) is None
+def test_without_mongo_the_model_is_not_loaded() -> None:
+    env = {"AURORA_EMBEDDING_MODEL_DIR": "/nao/existe"}
+
+    assert asyncio.run(open_vector_search(None, env)) is None
 
 
-def test_chroma_url_with_missing_model_prevents_startup(tmp_path: Path) -> None:
-    env = {"AURORA_CHROMA_URL": "http://chroma:8000", "AURORA_EMBEDDING_MODEL_DIR": str(tmp_path)}
+def test_mongo_with_missing_model_prevents_startup(tmp_path: Path) -> None:
+    env = {"AURORA_EMBEDDING_MODEL_DIR": str(tmp_path)}
+    connection = MongoConnection(MagicMock(), "aurora")
 
     with pytest.raises(EmbeddingModelConfigurationError):
-        asyncio.run(open_vector_search(env))
+        asyncio.run(open_vector_search(connection, env))
 
 
 def test_app_exposes_vector_search_while_running(caplog: pytest.LogCaptureFixture) -> None:
     search = VectorSearch(embedding_model=LoadedModel(), index=InMemoryVectorIndex())  # type: ignore[arg-type]
 
-    async def load() -> VectorSearch:
+    async def load(_: object) -> VectorSearch:
         return search
 
     # O modelo aqui não vetoriza: a importação inicial (G3/T7) tem testes próprios.
@@ -59,7 +64,7 @@ def test_app_exposes_vector_search_while_running(caplog: pytest.LogCaptureFixtur
 
 
 def test_failed_vector_search_prevents_startup() -> None:
-    async def load() -> VectorSearch:
+    async def load(_: object) -> VectorSearch:
         raise EmbeddingModelConfigurationError("modelo incompleto")
 
     app = create_app(lifespan=infrastructure_lifespan(lambda: None, load_vector_search=load))

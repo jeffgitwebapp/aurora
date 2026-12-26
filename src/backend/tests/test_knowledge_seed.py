@@ -30,6 +30,7 @@ from aurora_backend.contexts.knowledge_admin.services.processing.service import 
     passage_texts,
 )
 from aurora_backend.contexts.knowledge_admin.services.versions.rebuild import (
+    rebuild_missing_vectors,
     rebuild_vector_index,
 )
 from aurora_backend.contexts.knowledge_admin.services.versions.seed import (
@@ -208,6 +209,28 @@ def test_rebuild_recreates_every_collection_from_mongo() -> None:
     assert [(r.scope, r.skipped_reason) for r in results] == [("draft", None), ("v0.03", None)]
 
 
+def test_only_missing_or_incomplete_vectors_are_made_at_startup() -> None:
+    setup = Setup()
+
+    async def body() -> Any:
+        await rebuild_missing_vectors(setup.repository, setup.index, setup.embedding)
+        empty = await setup.index.list_collections()  # banco vazio: nada a fazer
+        await setup.seed()
+        complete = await rebuild_missing_vectors(setup.repository, setup.index, setup.embedding)
+        await setup.index.delete("kb_v0_03", ("lei-14188-2021#sinal-vermelho::0",))
+        partial = await rebuild_missing_vectors(setup.repository, setup.index, setup.embedding)
+        for name in await setup.index.list_collections():
+            await setup.index.delete_collection(name)
+        absent = await rebuild_missing_vectors(setup.repository, setup.index, setup.embedding)
+        return empty, complete, partial, absent
+
+    empty, complete, partial, absent = asyncio.run(body())
+
+    assert empty == () and complete == []
+    assert [(r.scope, r.vectors) for r in partial] == [("v0.03", 165)]
+    assert [(r.scope, r.vectors) for r in absent] == [("draft", 165), ("v0.03", 165)]
+
+
 def test_rebuild_skips_versions_made_with_another_model() -> None:
     setup = Setup()
     asyncio.run(setup.seed())
@@ -235,7 +258,7 @@ def test_year_comes_from_the_front_matter(front: dict[str, str], expected: int) 
 
 def test_startup_imports_the_base_and_can_be_turned_off() -> None:
     def app(seed: bool) -> Any:
-        async def vector_search() -> VectorSearch:
+        async def vector_search(_: object) -> VectorSearch:
             return VectorSearch(FakeEmbedding(), InMemoryVectorIndex())  # type: ignore[arg-type]
 
         return create_app(

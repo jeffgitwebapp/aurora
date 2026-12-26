@@ -6,8 +6,8 @@
 - **Acesso (G2):** sempre. Repositório no Mongo, se ligado, ou em memória; roda a carga
   inicial (perfis padrão e o primeiro admin pendente); o serviço de sessão da equipe
   fica em `app.state.access_service`.
-- **Busca vetorial:** ligada por AURORA_CHROMA_URL. Carrega o modelo de embeddings do
-  disco, gera um vetor de aquecimento (O-08) e conecta ao Chroma.
+- **Busca vetorial:** ligada junto com o Mongo, que guarda os vetores. Carrega o modelo
+  de embeddings do disco e gera um vetor de aquecimento (O-08).
 - **Gestão da base (G3):** só com a busca vetorial ligada. Documentos no Mongo (ou em
   memória, sem Mongo), fila de processamento iniciada (retoma o que ficou em
   `processing`), `app.state.document_management` e `app.state.version_publisher`. Sem
@@ -15,9 +15,11 @@
 - **Importação inicial (G3/T7):** com a gestão ligada e nenhuma versão no banco, a base
   empacotada (v0.03) é importada e publicada como demonstração, uma vez só.
   AURORA_KB_SEED=0 desliga.
+- **Vetores que faltam:** gerados na subida a partir dos trechos (banco anterior aos
+  vetores no Mongo, ou backup restaurado sem eles).
 
-Sem as variáveis, Mongo e busca vetorial não são abertos e o app sobe como antes.
-Com elas, qualquer falha impede a subida (fail-fast): o `healthcheck` só passa depois
+Sem AURORA_MONGODB_URI, Mongo e busca vetorial não são abertos e o app sobe como antes.
+Com ela, qualquer falha impede a subida (fail-fast): o `healthcheck` só passa depois
 que o modelo está carregado, então a primeira mensagem não espera o carregamento.
 """
 
@@ -77,6 +79,9 @@ from aurora_backend.contexts.knowledge_admin.services.processing.service import 
 from aurora_backend.contexts.knowledge_admin.services.versions.published_source import (
     PublishedVersionSource,
 )
+from aurora_backend.contexts.knowledge_admin.services.versions.rebuild import (
+    rebuild_missing_vectors,
+)
 from aurora_backend.contexts.knowledge_admin.services.versions.seed import import_base_once
 from aurora_backend.contexts.knowledge_admin.services.versions.service import VersionPublisher
 from aurora_backend.shared.persistence.mongo import (
@@ -86,7 +91,7 @@ from aurora_backend.shared.persistence.mongo import (
     ensure_indexes,
 )
 from aurora_backend.shared.persistence.vector_index import VectorIndex
-from aurora_backend.shared.persistence.vector_index.chroma import connect_chroma
+from aurora_backend.shared.persistence.vector_index.mongo import MongoVectorIndex
 
 logger = logging.getLogger("uvicorn.error.aurora")
 
@@ -99,12 +104,14 @@ class VectorSearch:
     index: VectorIndex
 
 
-async def open_vector_search(env: Mapping[str, str] = os.environ) -> VectorSearch | None:
-    if not env.get("AURORA_CHROMA_URL", "").strip():
+async def open_vector_search(
+    connection: MongoConnection | None, env: Mapping[str, str] = os.environ
+) -> VectorSearch | None:
+    if connection is None:
         return None
     model = create_embedding_model(EmbeddingSettings.from_env(env))
     await asyncio.to_thread(model.warm_up)
-    return VectorSearch(embedding_model=model, index=await connect_chroma(env))
+    return VectorSearch(embedding_model=model, index=MongoVectorIndex(connection.database))
 
 
 async def open_access_repository(connection: MongoConnection | None) -> AccessRepository:
@@ -120,7 +127,9 @@ async def open_access_repository(connection: MongoConnection | None) -> AccessRe
 def infrastructure_lifespan(
     load_mongo_settings: Callable[[], MongoSettings | None] = MongoSettings.from_env,
     connect: Callable[[MongoSettings], Awaitable[MongoConnection]] = connect_mongo,
-    load_vector_search: Callable[[], Awaitable[VectorSearch | None]] = open_vector_search,
+    load_vector_search: Callable[
+        [MongoConnection | None], Awaitable[VectorSearch | None]
+    ] = open_vector_search,
     open_access: Callable[
         [MongoConnection | None], Awaitable[AccessRepository]
     ] = open_access_repository,
@@ -175,13 +184,13 @@ def infrastructure_lifespan(
             if application.state.mongo is None:
                 logger.info("aurora.access: em memória (sem Mongo, perdido ao reiniciar)")
 
-            vector_search = await load_vector_search()
+            vector_search = await load_vector_search(mongo)
             if vector_search is None:
-                logger.info("aurora.vector_search: desligada (sem AURORA_CHROMA_URL)")
+                logger.info("aurora.vector_search: desligada (sem Mongo)")
             else:
                 application.state.vector_search = vector_search
                 logger.info(
-                    "aurora.vector_search: modelo %s@%s carregado, Chroma conectado",
+                    "aurora.vector_search: modelo %s@%s carregado",
                     vector_search.embedding_model.model,
                     vector_search.embedding_model.revision[:12],
                 )
@@ -196,6 +205,9 @@ def infrastructure_lifespan(
                 )
                 if seed_base:
                     await import_base_once(management.processor, publisher)
+                await rebuild_missing_vectors(
+                    management.repository, vector_search.index, vector_search.embedding_model
+                )
                 resumed = await management.queue.start()
                 stack.push_async_callback(management.queue.stop)
                 application.state.document_management = management
@@ -237,7 +249,7 @@ async def _connect_published_knowledge(application: FastAPI) -> None:
     vector_search = application.state.vector_search
     management = application.state.document_management
     if application.state.mongo is None or vector_search is None or management is None:
-        raise RuntimeError("AURORA_KB_SOURCE=mongo exige AURORA_MONGODB_URI e AURORA_CHROMA_URL")
+        raise RuntimeError("AURORA_KB_SOURCE=mongo exige AURORA_MONGODB_URI")
     source = PublishedVersionSource(management.repository)
     knowledge.use_source(
         source, VectorChunkSearch(vector_search.embedding_model, vector_search.index)

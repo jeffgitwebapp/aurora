@@ -56,7 +56,7 @@ def protected_router() -> APIRouter:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    async def no_vector_search() -> None:
+    async def no_vector_search(_: object) -> None:
         return None
 
     app = create_app(

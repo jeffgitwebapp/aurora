@@ -3,15 +3,15 @@
 #   mongo.env   -> MONGO_INITDB_ROOT_PASSWORD e AURORA_MONGO_APP_PASSWORD (obrigatório)
 #   backend.env -> AURORA_MONGODB_URI (mesma senha do aurora_app), motor do chat e LLM
 # O .env ao lado deste arquivo é reescrito a cada deploy (IMAGE_OWNER, IMAGE_TAG).
-# Dados: /opt/aurora/data/mongo e /opt/aurora/data/chroma (AURORA_DATA_DIR muda a pasta).
-# Mongo e Chroma sem porta no host: só o frontend publica a porta 80.
+# Dados e vetores: /opt/aurora/data/mongo (AURORA_DATA_DIR muda a pasta).
+# Mongo sem porta no host: só o frontend publica a porta 80.
 
 services:
   mongo:
     image: mongo:9.0.9
     restart: unless-stopped
     # Cache do WiredTiger limitado: a base é pequena e a instância divide a memória
-    # com o backend (modelo de embeddings) e o Chroma.
+    # com o backend (modelo de embeddings).
     command: ["--wiredTigerCacheSizeGB", "0.25"]
     env_file:
       - path: mongo.env
@@ -38,16 +38,6 @@ services:
       retries: 5
       start_period: 30s
 
-  chroma:
-    image: chromadb/chroma:1.5.9
-    restart: unless-stopped
-    volumes:
-      - ${AURORA_DATA_DIR:-/opt/aurora/data}/chroma:/data
-    expose:
-      - "8000"
-    # Sem healthcheck: a imagem não traz curl/wget/python. O backend espera o Chroma
-    # na subida (connect_chroma tenta por ~30 s).
-
   backend:
     image: ghcr.io/${IMAGE_OWNER:?Set IMAGE_OWNER}/aurora-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
@@ -58,7 +48,6 @@ services:
         required: false
     environment:
       AURORA_MONGODB_DATABASE: aurora
-      AURORA_CHROMA_URL: http://chroma:8000
       # Chat na versão ativa publicada pela equipe (BM25 + vetores).
       AURORA_KB_SOURCE: mongo
     expose:
@@ -66,8 +55,6 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
-      chroma:
-        condition: service_started
     healthcheck:
       test:
         - CMD

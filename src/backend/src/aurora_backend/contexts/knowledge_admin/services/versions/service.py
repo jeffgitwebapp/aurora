@@ -4,7 +4,7 @@ Publicar (GD-04): todos os documentos do rascunho (fora os removidos) precisam e
 processados e aprovados; senão, nada muda e a resposta lista o que falta.
 
 1. id novo depois da maior versão existente (`v0.03` → `v0.04`), nunca reaproveitado;
-2. coleção nova no Chroma (`kb_v0_04`) com os vetores **copiados** do rascunho (nada é
+2. coleção nova de vetores (`kb_v0_04`) com os vetores **copiados** do rascunho (nada é
    vetorizado de novo, O-07); a contagem é conferida;
 3. trechos copiados para o escopo da versão, com status `aprovado`;
 4. registro imutável em `kb_versions` e, por último, a troca do ponteiro `kb_state`

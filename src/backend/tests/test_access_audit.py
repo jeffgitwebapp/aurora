@@ -127,7 +127,7 @@ def test_log_lists_newest_first_with_filters_and_paging(with_log: Any) -> None:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    async def no_vector_search() -> None:
+    async def no_vector_search(_: object) -> None:
         return None
 
     app = create_app(

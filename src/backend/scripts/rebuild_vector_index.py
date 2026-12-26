@@ -1,7 +1,7 @@
-"""Recria as coleções do Chroma a partir dos trechos guardados no Mongo (G3/T7).
+"""Recria os vetores a partir dos trechos guardados no Mongo (G3/T7).
 
-Use quando o volume do Chroma se perder ou for trocado. Lê as mesmas variáveis do
-backend (AURORA_MONGODB_URI, AURORA_MONGODB_DATABASE, AURORA_CHROMA_URL,
+O backend já gera na subida os vetores que faltam; use este script para refazer todos.
+Lê as mesmas variáveis do backend (AURORA_MONGODB_URI, AURORA_MONGODB_DATABASE,
 AURORA_EMBEDDING_MODEL_DIR). Dentro do compose:
 
     docker compose exec backend python scripts/rebuild_vector_index.py
@@ -25,7 +25,7 @@ from aurora_backend.contexts.knowledge_admin.services.versions.rebuild import (
     rebuild_vector_index,
 )
 from aurora_backend.shared.persistence.mongo import MongoSettings, connect_mongo
-from aurora_backend.shared.persistence.vector_index.chroma import connect_chroma
+from aurora_backend.shared.persistence.vector_index.mongo import MongoVectorIndex
 
 
 async def main(scopes: set[str] | None) -> int:
@@ -36,7 +36,7 @@ async def main(scopes: set[str] | None) -> int:
     connection = await connect_mongo(settings)
     try:
         model = create_embedding_model(EmbeddingSettings.from_env())
-        index = await connect_chroma()
+        index = MongoVectorIndex(connection.database)
         results = await rebuild_vector_index(
             MongoDocumentRepository(connection.database), index, model, scopes=scopes
         )

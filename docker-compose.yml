@@ -1,6 +1,6 @@
-# Ambiente local: backend, frontend, MongoDB (dados) e ChromaDB (vetores).
+# Ambiente local: backend, frontend e MongoDB (dados e vetores).
 # Antes do primeiro `docker compose up`, copie .env.example para .env e defina as senhas.
-# Produção (EC2) usa docker-compose.prod.yml (Mongo e Chroma desde a G6).
+# Produção (EC2) usa docker-compose.prod.yml (Mongo desde a G6).
 
 services:
   mongo:
@@ -31,15 +31,6 @@ services:
       retries: 5
       start_period: 20s
 
-  chroma:
-    image: chromadb/chroma:1.5.9
-    volumes:
-      - ${AURORA_CHROMA_DATA:-aurora-chroma-data}:/data
-    ports:
-      - "127.0.0.1:8001:8000"
-    # Sem healthcheck: a imagem não traz curl/wget/python. O backend espera o Chroma
-    # na subida (connect_chroma tenta por ~30 s).
-
   backend:
     build:
       context: ./src/backend
@@ -51,7 +42,6 @@ services:
     environment:
       AURORA_MONGODB_URI: mongodb://aurora_app:${AURORA_MONGO_APP_PASSWORD:?defina AURORA_MONGO_APP_PASSWORD no .env}@mongo:27017/aurora?authSource=aurora
       AURORA_MONGODB_DATABASE: aurora
-      AURORA_CHROMA_URL: http://chroma:8000
       # Chat na versão ativa publicada pela equipe, BM25 + vetores (G4/T5). Para voltar
       # ao snapshot do código: AURORA_KB_SOURCE=snapshot no .env da raiz.
       AURORA_KB_SOURCE: ${AURORA_KB_SOURCE:-mongo}
@@ -60,8 +50,6 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
-      chroma:
-        condition: service_started
     healthcheck:
       test:
         - CMD
@@ -99,4 +87,3 @@ services:
 
 volumes:
   aurora-mongo-data:
-  aurora-chroma-data:

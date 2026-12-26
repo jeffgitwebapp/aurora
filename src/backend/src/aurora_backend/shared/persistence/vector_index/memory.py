@@ -1,4 +1,4 @@
-"""Índice vetorial em memória: mesma semântica do Chroma, para testes e desenvolvimento."""
+"""Índice vetorial em memória: mesma semântica do Mongo, para testes e desenvolvimento."""
 
 import math
 from dataclasses import dataclass, field

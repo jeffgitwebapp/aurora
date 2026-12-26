@@ -1,1 +1,1 @@
-"""Persistência compartilhada: Mongo (dados) e índice vetorial (Chroma)."""
+"""Persistência compartilhada: Mongo (dados e vetores)."""

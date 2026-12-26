@@ -1,13 +1,13 @@
 # Banco de dados e base vetorial da Aurora
 
-Como a Aurora guarda e busca informação: o MongoDB, o ChromaDB, o modelo que gera
-os vetores, e como remontar tudo do zero.
+Como a Aurora guarda e busca informação: o MongoDB, os vetores, o modelo
+que os gera, e como remontar tudo do zero.
 
 | | |
 |---|---|
 | **Conferido em** | 26/12/2026, no código da branch `feature/v1.2-gestao-usuarios-documentos` e no ambiente local em execução |
 | **Vale para** | ambiente local (`docker-compose.yml`) e produção (`docker-compose.prod.yml`) |
-| **Produção hoje** | o Mongo e o Chroma **ainda não estão na EC2**: veja [Requisitos de máquina](#requisitos-de-máquina) |
+| **Produção hoje** | o Mongo **ainda não está na EC2**: veja [Requisitos de máquina](#requisitos-de-máquina) |
 
 **Procurando algo específico?**
 
@@ -24,30 +24,32 @@ os vetores, e como remontar tudo do zero.
 
 ## 1. Visão geral
 
-A Aurora usa **dois bancos**, com papéis diferentes:
+A Aurora usa **um banco só, o MongoDB**. Ele guarda dois tipos de informação:
 
-- **MongoDB: a fonte da verdade.** Guarda documentos, arquivos originais, trechos de
-  texto, versões, usuários, permissões e auditoria.
-- **ChromaDB: o índice de busca por significado.** Guarda só os vetores dos trechos e
-  poucos metadados. Pode ser apagado e refeito a partir do Mongo.
+- **A fonte da verdade:** documentos, arquivos originais, trechos de texto, versões,
+  usuários, permissões e auditoria.
+- **Os vetores**, para a busca por significado. São um **índice derivado**: podem ser
+  apagados e refeitos a partir dos trechos.
 
-**Os vetores não ficam no Mongo.** Quem abre o banco no NoSQLBooster vê os textos, mas
-não os vetores.
+O Mongo **guarda** os vetores, mas quem os **compara** é o backend, em memória. Veja
+[por que é assim](#por-que-a-comparação-é-feita-no-backend).
+
+> Até 26/12/2026 os vetores ficavam em outro banco, o ChromaDB. Ele foi removido, e a
+> Aurora não o usa mais.
 
 ```mermaid
 flowchart LR
     U["Navegador"] -->|"porta 5173 local<br/>porta 80 produção"| F["frontend<br/>React + nginx"]
     F -->|"/api"| B["backend<br/>FastAPI + modelo e5"]
     B -->|"textos, versões,<br/>usuários, auditoria"| M[("MongoDB 9.0.9<br/>banco aurora")]
-    B -->|"vetores"| C[("ChromaDB 1.5.9<br/>coleções kb_*")]
+    B <-->|"vetores"| M
     B -.->|"só no motor llm"| L["LLM externo<br/>Gemini ou Claude"]
-    M -.->|"reconstrói"| C
 ```
 
 | Se perder… | O que acontece | Como recuperar |
 |---|---|---|
-| O Chroma | O chat com base responde `503`; nenhum dado se perde | [Reconstruir os vetores](#reconstruir-os-vetores) |
-| O Mongo | Perdem-se documentos, versões, acessos, auditoria e dados das relatoras | Só com [backup](#10-backup-restauração-e-migração) |
+| Só os vetores | O chat com base responde `503`; nenhum dado se perde | [Reiniciar o backend](#reconstruir-os-vetores): ele refaz os que faltam |
+| O banco inteiro | Perdem-se documentos, versões, acessos, auditoria e dados das relatoras | Só com [backup](#10-backup-restauração-e-migração) |
 
 ### Vocabulário
 
@@ -69,11 +71,8 @@ flowchart LR
 | Componente | Versão | Onde está definido |
 |---|---|---|
 | MongoDB Community | `9.0.9` | imagem `mongo:9.0.9` nos dois composes |
-| ChromaDB (servidor) | `1.5.9` | imagem `chromadb/chroma:1.5.9` nos dois composes |
 | Python | `3.12` | `src/backend/Dockerfile` |
 | Modelo de vetores | `intfloat/multilingual-e5-small`, revisão `614241f622f53c4eeff9890bdc4f31cfecc418b3` | `Dockerfile` e `local_e5.py` |
-
-O servidor Chroma se anuncia pela API como `1.0.0`; a versão da imagem é `1.5.9`.
 
 ### Ferramentas do Mongo (já vêm na imagem)
 
@@ -92,8 +91,8 @@ As versões exatas ficam em `src/backend/uv.lock`; os limites, em `pyproject.tom
 
 | Biblioteca | Versão | Papel |
 |---|---|---|
-| `pymongo` | 4.20.3 | Cliente assíncrono do Mongo e GridFS |
-| `chromadb-client` | 1.5.9 | Cliente HTTP do Chroma. **Mantenha igual à versão do servidor** |
+| `pymongo` | 4.20.3 | Cliente assíncrono do Mongo, GridFS e vetores em formato binário |
+| `numpy` | 2.5.5 | Compara a pergunta com os vetores, em memória |
 | `fastembed` | 0.10.0 | Executa o modelo de vetores |
 | `onnxruntime` | 1.32.0 | Motor de inferência usado pelo `fastembed`, na CPU |
 | `pypdf` | 7.4.0 | Extrai texto de PDF |
@@ -106,7 +105,7 @@ As versões exatas ficam em `src/backend/uv.lock`; os limites, em `pyproject.tom
 | Recurso | Necessário | Base da estimativa |
 |---|---|---|
 | Memória | **pelo menos 3 GB**, de preferência 4 GB | medido: ~1,2 GB no total, sendo ~0,9 a 1 GB do backend com o modelo; o resto é folga para o sistema e os picos |
-| Disco | **pelo menos 10 GB livres** | imagens locais: Mongo 1,57 GB, backend 1,98 GB, Chroma 0,83 GB, frontend 0,07 GB; mais dados e imagens antigas |
+| Disco | **pelo menos 10 GB livres** | imagens locais: Mongo 1,57 GB, backend 1,89 GB, frontend 0,07 GB; mais dados e imagens antigas |
 | Processador | com instruções **AVX** (em x86) | exigência do MongoDB desde a versão 5.0 |
 | Software | Docker com Compose v2 | testado com Docker 29.4.0 e Compose 5.1.3 |
 
@@ -121,19 +120,16 @@ As versões exatas ficam em `src/backend/uv.lock`; os limites, em `pyproject.tom
 | Serviço | Endereço dentro do compose | Porta no computador (local) | Porta na EC2 |
 |---|---|---|---|
 | `mongo` | `mongo:27017` | `127.0.0.1:27017` | nenhuma |
-| `chroma` | `chroma:8000` | `127.0.0.1:8001` | nenhuma |
 | `backend` | `backend:8000` | `127.0.0.1:8000` | nenhuma |
 | `frontend` | `frontend:80` | `127.0.0.1:5173` | `80` |
 
-O `127.0.0.1` faz com que as portas locais só abram no próprio computador. O Chroma
-**não tem login próprio**: o que o protege é não ter porta pública.
+O `127.0.0.1` faz com que as portas locais só abram no próprio computador.
 
 ### Ordem de subida
 
 ```mermaid
 sequenceDiagram
     participant M as mongo
-    participant C as chroma
     participant B as backend
     participant F as frontend
     Note over M: Só com a pasta vazia:<br/>cria o usuário aurora_app
@@ -141,24 +137,27 @@ sequenceDiagram
     B->>M: conecta e confere os índices
     B->>M: cria perfis e admin, se faltarem
     B->>B: carrega o modelo e faz um vetor de teste
-    B->>C: conecta (tenta por ~30 s)
     alt banco sem nenhuma versão
         B->>M: importa 29 documentos
-        B->>C: grava os vetores
+        B->>M: grava os vetores
         B->>M: publica a v0.03 como demonstração
+    end
+    opt faltam vetores
+        B->>B: gera a partir dos trechos
+        B->>M: grava os vetores
     end
     B->>M: retoma documentos em processamento
     B->>F: saudável
 ```
 
-Se o Mongo, o Chroma ou o modelo falharem, **o backend não sobe**. Isso é proposital:
+Se o Mongo ou o modelo falharem, **o backend não sobe**. Isso é proposital:
 melhor não subir do que responder sem a base.
 
 ---
 
 ## 4. Modelo de dados no Mongo
 
-Banco: **`aurora`**. São 11 coleções, contando as duas do GridFS.
+Banco: **`aurora`**. São 13 coleções, contando as duas do GridFS.
 
 O Mongo não tem chaves estrangeiras: as ligações abaixo são mantidas pelo backend. É
 mais um motivo para não editar o banco à mão.
@@ -172,6 +171,9 @@ erDiagram
     documents ||--o{ chunks : "vira"
     kb_versions ||--o{ chunks : "congela"
     kb_state ||--|| kb_versions : "aponta a ativa"
+    chunks ||--o{ chunk_vectors : "gera"
+    vector_collections ||--o{ chunk_vectors : "agrupa"
+    kb_versions ||--|| vector_collections : "usa"
     users ||--o{ audit_log : "gera"
 
     users {
@@ -223,6 +225,18 @@ erDiagram
     kb_state {
         string _id PK
         string version_id
+    }
+    chunk_vectors {
+        string _id PK
+        string collection
+        string record_id
+        binary vector
+        object metadata
+    }
+    vector_collections {
+        string _id PK
+        int dimensions
+        string stamp
     }
     document_files {
         string _id PK
@@ -306,7 +320,7 @@ rascunho e 81 da `v0.03`. É isso que deixa a equipe editar sem afetar o chat.
 | `parent` | Versão que estava ativa antes |
 | `document_ids`, `chunk_count` | O que a versão contém |
 | `embedding_model`, `embedding_revision`, `embedding_dimensions` | Modelo que gerou os vetores |
-| `vector_collection` | Coleção no Chroma, como `kb_v0_03` |
+| `vector_collection` | Grupo de vetores da versão, como `kb_v0_03` |
 | `source_hash` | Impressão digital do conteúdo |
 | `published_by`, `published_at` | Autoria |
 | `demo` | `true` = importada sem revisão da equipe |
@@ -314,6 +328,10 @@ rascunho e 81 da `v0.03`. É isso que deixa a equipe editar sem afetar o chat.
 `kb_state` tem **um só registro**, `_id: "active"`, com `version_id`, `activated_by` e
 `activated_at`. Trocar a base do chat é trocar esse registro. Como é uma escrita só,
 o chat vê a versão antiga ou a nova, nunca uma mistura.
+
+#### `chunk_vectors` e `vector_collections`: os vetores
+
+Explicadas na [seção 5](#5-a-base-vetorial).
 
 #### `document_files.files` e `document_files.chunks`: arquivos originais
 
@@ -361,6 +379,7 @@ O backend cria os que faltam a cada subida (`shared/persistence/mongo.py`).
 | `chunks` | `chunks_kb_version` | `kb_version` | |
 | `chunks` | `chunks_document_id` | `document_id` | |
 | `chunks` | `chunks_content_hash` | `content_hash` | |
+| `chunk_vectors` | `chunk_vectors_collection_record` | `collection`, `record_id` | |
 | `audit_log` | `audit_log_at` | `at` (decrescente) | |
 
 Bancos criados durante o desenvolvimento podem ter dois índices antigos,
@@ -369,30 +388,78 @@ não atrapalham.
 
 ---
 
-## 5. A base vetorial (Chroma)
+## 5. A base vetorial
 
-### Coleções
+### Grupos de vetores
 
-| Coleção | Conteúdo |
+Cada escopo da base tem o seu grupo de vetores:
+
+| Grupo | Conteúdo |
 |---|---|
 | `kb_draft` | Vetores do rascunho |
 | `kb_v0_03`, `kb_v0_04`… | Vetores de cada versão publicada |
 
-Distância de **cosseno**, índice **HNSW** com os parâmetros padrão do Chroma.
+**`chunk_vectors`** tem um registro por vetor:
 
-Cada item tem:
-
-| Parte | Exemplo |
+| Campo | Exemplo ou conteúdo |
 |---|---|
-| Id | `datasenado-2025-pnvcm#psicologica::0` (`<trecho>::<número da parte>`) |
-| Vetor | 384 números |
-| Metadados | `chunk_id`, `document_id`, `doc_id`, `passage`, `content_hash`, `internal` |
+| `_id` | `kb_v0_03:datasenado-2025-pnvcm#psicologica::0` |
+| `collection` | O grupo: `kb_v0_03` |
+| `record_id` | `<trecho>::<número da parte>` |
+| `vector` | 384 números em formato binário (`float32`), que ocupa menos espaço que uma lista |
+| `metadata` | `chunk_id`, `document_id`, `doc_id`, `passage`, `content_hash`, `internal` |
 
-O texto **não** é gravado no Chroma.
+**`vector_collections`** tem um registro por grupo:
+
+| Campo | Conteúdo |
+|---|---|
+| `_id` | Nome do grupo |
+| `dimensions` | 384 |
+| `stamp` | Código que muda a cada gravação. É por ele que o backend sabe que precisa recarregar os vetores |
+
+O texto não é repetido aqui: fica em `chunks`.
 
 **Por que 165 vetores para 81 trechos?** Um trecho pode ter vários vetores: textos com
 mais de 1.500 caracteres são divididos em partes, e o resumo simples ganha um vetor
 próprio.
+
+### Como a busca funciona
+
+```mermaid
+flowchart LR
+    Q["Pergunta"] --> V["Modelo e5<br/>gera o vetor"]
+    V --> S{"O stamp mudou?"}
+    S -->|"sim"| L["Lê os vetores do grupo<br/>em chunk_vectors"]
+    S -->|"não"| K["Usa os que já estão<br/>em memória"]
+    L --> K
+    K --> C["Compara com todos<br/>(cosseno)"]
+    C --> R["Mais parecidos primeiro"]
+```
+
+A comparação é **exata**: a pergunta é comparada com todos os vetores do grupo. Ficam em
+memória os dois últimos grupos usados.
+
+| Vetores no grupo | Tempo por busca | Memória |
+|--:|--:|--:|
+| 165 (hoje) | ~1,4 ms, com a leitura do `stamp` | ~0,25 MB |
+| 10 mil | ~6 ms | 14 MB |
+| 100 mil | ~15 ms | 146 MB |
+
+Medido em 26/12/2026 num computador local. As duas últimas linhas usam vetores
+simulados e contam só a comparação.
+
+### Por que a comparação é feita no backend
+
+O MongoDB também sabe buscar por semelhança, com o `$vectorSearch`. Mas, fora do Atlas,
+isso exige outro processo rodando ao lado do banco, o `mongot`, com memória e manutenção
+próprias. Para uma base deste tamanho, comparar no backend é rápido, exato e não precisa
+de mais nenhum serviço.
+
+Na troca do ChromaDB pelo Mongo, 20 perguntas foram feitas aos dois: os resultados
+vieram iguais e na mesma ordem.
+
+Se um dia a base passar de centenas de milhares de vetores, vale reavaliar. A busca fica
+atrás de uma porta (`VectorIndex`), então a troca não afeta o resto do código.
 
 ### O modelo
 
@@ -448,13 +515,12 @@ sequenceDiagram
     actor E as Equipe
     participant B as backend
     participant M as Mongo
-    participant C as Chroma
     E->>B: publicar
     B->>M: todos os documentos processados e aprovados?
     alt falta algum
         B-->>E: 409 com a lista do que falta
     else tudo certo
-        B->>C: cria kb_v0_04 e copia os vetores do rascunho
+        B->>M: cria kb_v0_04 e copia os vetores do rascunho
         B->>M: copia os trechos para o escopo v0.04
         B->>M: confere se nada mudou durante a cópia
         B->>M: registra em kb_versions
@@ -478,7 +544,7 @@ flowchart TD
     B -->|"caso especial"| X["Resposta definida<br/>em código"]
     B -->|"segue"| C["Lê a versão ativa<br/>em kb_state"]
     C --> D["Busca por palavras<br/>BM25, em memória"]
-    C --> E["Busca por significado<br/>vetores no Chroma"]
+    C --> E["Busca por significado<br/>vetores, em memória"]
     D --> F["Junta as duas listas (RRF)<br/>até 30 candidatos"]
     E --> F
     F --> G{"Algum trecho responde?"}
@@ -498,7 +564,7 @@ cada trecho nas duas listas.
 | RRF | `k` = 60 |
 | Similaridade mínima só por vetores, no motor `base` | 0,86 |
 
-Os trechos da versão ativa ficam **em memória** no backend, que confere o ponteiro a cada
+Os trechos e os vetores da versão ativa ficam **em memória** no backend, que confere o ponteiro a cada
 mensagem e só recarrega quando a versão muda. Por isso, editar `chunks` à mão não muda as
 respostas na hora.
 
@@ -510,9 +576,8 @@ respostas na hora.
 
 | Variável | Valor nos composes | Para que serve |
 |---|---|---|
-| `AURORA_MONGODB_URI` | montada no local; em `backend.env` na produção | Conexão com o Mongo. **Contém senha** |
+| `AURORA_MONGODB_URI` | montada no local; em `backend.env` na produção | Conexão com o Mongo. Liga também a busca vetorial e a gestão da base. **Contém senha** |
 | `AURORA_MONGODB_DATABASE` | `aurora` | Nome do banco |
-| `AURORA_CHROMA_URL` | `http://chroma:8000` | Liga a busca vetorial e a gestão da base |
 | `AURORA_KB_SOURCE` | `mongo` | De onde o chat lê a base. `snapshot` usa a cópia embutida no código, só com BM25 |
 | `AURORA_CHAT_ENGINE` | em `src/backend/.env` | `fixtures`, `base` (sem LLM) ou `llm` |
 | `AURORA_KB_SEED` | ligada | `0` impede a importação inicial |
@@ -534,8 +599,7 @@ São usuários **do banco**, diferentes dos usuários da aplicação (`users`).
 | O quê | Local | EC2 |
 |---|---|---|
 | Senhas do Mongo | `.env` na raiz (fora do git) | `/opt/aurora/mongo.env` e `/opt/aurora/backend.env` |
-| Dados do Mongo | volume `aurora_aurora-mongo-data` | `/opt/aurora/data/mongo` |
-| Dados do Chroma | volume `aurora_aurora-chroma-data` | `/opt/aurora/data/chroma` |
+| Dados do Mongo, com os vetores | volume `aurora_aurora-mongo-data` | `/opt/aurora/data/mongo` |
 | Criação do `aurora_app` | `infra/mongo/init/01-create-app-user.js` | `/opt/aurora/mongo-init/` |
 
 ---
@@ -600,16 +664,17 @@ aurora.knowledge: chat na versão ativa v0.03 (Mongo)
 | `kb_versions` | 1 (`v0.03`) |
 | `profiles` | 4 |
 | `users` | 1 |
-| Vetores em `kb_draft` e em `kb_v0_03` | 165 em cada |
+| `chunk_vectors` | 330 (165 + 165) |
+| `vector_collections` | 2 (`kb_draft` e `kb_v0_03`) |
 
-Para produção, siga o [DEPLOY-EC2.md](./DEPLOY-EC2.md#mongo-e-chroma-g6).
+Para produção, siga o [DEPLOY-EC2.md](./DEPLOY-EC2.md#mongo-g6).
 
 ---
 
 ## 9. Consultar o banco
 
 > **Só consulte.** Mudanças diretas não passam pelas regras do backend, não aparecem na
-> auditoria e podem deixar o Mongo e o Chroma diferentes entre si.
+> auditoria e podem deixar os trechos e os vetores diferentes entre si.
 
 ### NoSQLBooster ou MongoDB Compass (ambiente local)
 
@@ -649,6 +714,12 @@ db.kb_versions.find({}, { document_ids: 0 })
 // Trechos por escopo
 db.chunks.aggregate([{ $group: { _id: "$kb_version", total: { $sum: 1 } } }])
 
+// Vetores por grupo
+db.chunk_vectors.aggregate([{ $group: { _id: "$collection", total: { $sum: 1 } } }])
+
+// Vetores de um trecho, sem o conteúdo binário
+db.chunk_vectors.find({ collection: "kb_v0_03", "metadata.doc_id": "cf-1988-art226" }, { vector: 0 })
+
 // O que ainda impede a publicação
 db.documents.find(
   { state: { $ne: "removed" }, $or: [{ state: { $ne: "draft" } }, { review_status: { $ne: "approved" } }] },
@@ -665,19 +736,13 @@ db.audit_log.find().sort({ at: -1 }).limit(20)
 db.users.find({}, { password_hash: 0, password_salt: 0, encryption_salt: 0 })
 ```
 
-### Ver as coleções do Chroma
-
-O Chroma não tem tela própria. Pelo backend:
-
-```bash
-docker compose exec backend python -c "import chromadb; [print(c.name, c.count()) for c in chromadb.HttpClient(host='chroma', port=8000).list_collections()]"
-```
+O campo `vector` aparece como dado binário, não como lista de números. É o esperado.
 
 ---
 
 ## 10. Backup, restauração e migração
 
-O backup leva **só o Mongo**, com os arquivos originais. O Chroma é refeito depois.
+O backup leva o banco `aurora` inteiro: textos, arquivos originais, acessos e **vetores**.
 
 ### Fazer backup
 
@@ -696,12 +761,11 @@ Cria `backups/aurora-<data>.archive.gz` e um `.sha256` para conferência.
 
 ```bash
 sh infra/mongo/restore.sh backups/ARQUIVO.archive.gz --confirmar
-docker compose exec backend python scripts/rebuild_vector_index.py
 docker compose restart backend
 ```
 
-O segundo comando é necessário quando o Chroma está vazio ou é de outro momento. Sem
-ele, o chat responde `503`.
+O reinício faz o backend reler a base. Se o backup for anterior a 26/12/2026, ele não tem
+vetores: o backend os gera nessa subida, em menos de um minuto para a base atual.
 
 ### Mudar de máquina
 
@@ -711,7 +775,6 @@ flowchart LR
     B --> C["Máquina nova<br/>.env novo e<br/>só o mongo"]
     C --> D["restore.sh"]
     D --> E["Subir o restante"]
-    E --> F["Reconstruir<br/>os vetores"]
 ```
 
 Na máquina nova, com o código e o `.env` prontos:
@@ -720,16 +783,15 @@ Na máquina nova, com o código e o `.env` prontos:
 docker compose up -d --wait mongo
 sh infra/mongo/restore.sh backups/ARQUIVO.archive.gz --confirmar
 docker compose up -d --build
-docker compose exec backend python scripts/rebuild_vector_index.py
 ```
 
 - As senhas do **Mongo** são as da máquina nova: o `aurora_app` não vai no backup.
 - As senhas da **aplicação** vêm do backup: a equipe entra com as mesmas de antes.
 
-Este caminho foi testado em 26/12/2026 com volumes vazios: documentos, trechos e versão
-ativa voltaram iguais, e o chat voltou a citar fontes após a reconstrução.
+Este caminho foi testado em 26/12/2026 com volume vazio: documentos, trechos,
+vetores e versão ativa voltaram iguais, e o chat citou as fontes sem gerar vetor nenhum.
 
-Na EC2, use os comandos do [DEPLOY-EC2.md](./DEPLOY-EC2.md#mongo-e-chroma-g6): os
+Na EC2, use os comandos do [DEPLOY-EC2.md](./DEPLOY-EC2.md#mongo-g6): os
 scripts de `infra/mongo/` não são copiados para lá pelo deploy.
 
 ---
@@ -738,12 +800,21 @@ scripts de `infra/mongo/` não são copiados para lá pelo deploy.
 
 ### Reconstruir os vetores
 
+**Faltam vetores?** Basta reiniciar o backend. A cada subida ele confere os grupos e gera o
+que falta:
+
+```bash
+docker compose restart backend
+```
+
+**Quer refazer todos,** mesmo os que existem? Use o script:
+
 ```bash
 docker compose exec backend python scripts/rebuild_vector_index.py                # tudo
 docker compose exec backend python scripts/rebuild_vector_index.py --scope v0.03  # uma versão
 ```
 
-Cada coleção é apagada e refeita. Enquanto a da versão ativa é refeita, o chat pode
+Cada grupo é apagado e refeito. Enquanto o da versão ativa é refeito, o chat pode
 falhar ou achar menos fontes: prefira um horário de pouco uso.
 
 ### Trocar a senha do `aurora_app`
@@ -761,7 +832,6 @@ Mudar só o `.env` **não funciona**: ele só é lido pelo Mongo na criação do
 | O quê | Cuidado |
 |---|---|
 | MongoDB | Faça backup e leia as notas de versão: a volta para uma versão principal anterior pode não ser possível. Mude nos **dois** composes |
-| ChromaDB | Atualize servidor e `chromadb-client` **juntos**. Se der problema, apague o volume do Chroma e reconstrua |
 | Modelo de vetores | Mude no `Dockerfile` e em `local_e5.py`, reconstrua o rascunho e publique uma versão nova |
 
 ### Recomeçar do zero
@@ -786,8 +856,8 @@ Sem o `-v`, `docker compose down` mantém os dados.
 | `defina AURORA_MONGO_ROOT_PASSWORD no .env` | Falta o `.env` da raiz | Passo 2 da [montagem](#8-montar-o-ambiente-do-zero) |
 | Mongo não sobe, erro do WiredTiger | Dados numa pasta do Windows (`/mnt/c`) | Use o volume do Docker ou uma pasta Linux |
 | Mongo não sobe, `Illegal instruction` | Processador sem AVX | Use outra máquina ou tipo de instância |
-| Backend não sobe: `Chroma indisponível` | Contêiner do Chroma parado | `docker compose up -d chroma` e depois `backend` |
-| Chat responde `503` | Sem versão ativa, vetores ausentes ou **LLM fora do ar** | Veja `docker compose logs backend`. Sem vetores, [reconstrua](#reconstruir-os-vetores). Se for o LLM, tente de novo |
+| Backend não sobe: `Mongo indisponível` | Contêiner do Mongo parado ou ainda subindo | `docker compose up -d` |
+| Chat responde `503` | Sem versão ativa, vetores ausentes ou **LLM fora do ar** | Veja `docker compose logs backend`. Sem vetores, [reinicie o backend](#reconstruir-os-vetores). Se for o LLM, tente de novo |
 | "Não encontrei uma fonte confiável" | A base não cobre o assunto | Não é erro: envie um documento sobre o tema e publique |
 | Documento novo não aparece no chat | Está no rascunho | Aprove todos os documentos e publique |
 | `409` ao publicar | Há documentos sem processar ou aprovar | A tela lista quais |
@@ -799,7 +869,7 @@ Hoje o log não diz o motivo exato quando o `503` vem do LLM.
 
 ## 13. Segurança
 
-- Mongo e Chroma **sem porta pública**. Nunca abra a 27017 ou a 8000 no *security group*.
+- Mongo **sem porta pública**. Nunca abra a 27017 no *security group*.
 - O backend usa o `aurora_app`, sem poder sobre outros bancos.
 - Senhas com hash **scrypt** e sal por usuário; dados das relatoras cifrados com
   **AES-GCM**.
@@ -823,7 +893,7 @@ Caminhos a partir de `src/backend/src/aurora_backend/`, salvo indicação.
 | Assunto | Arquivo |
 |---|---|
 | Conexão e índices do Mongo | `shared/persistence/mongo.py` |
-| Cliente do Chroma | `shared/persistence/vector_index/chroma.py` |
+| Vetores: gravação e busca | `shared/persistence/vector_index/mongo.py` |
 | Ordem de subida | `lifespan.py` |
 | Documentos, trechos e GridFS | `contexts/knowledge_admin/services/documents/` |
 | Extração e divisão em trechos | `contexts/knowledge_admin/services/extraction/` |

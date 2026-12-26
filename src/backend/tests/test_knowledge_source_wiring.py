@@ -7,6 +7,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,8 +26,13 @@ from aurora_backend.contexts.conversation.services.knowledge_base.repository imp
 )
 from aurora_backend.lifespan import VectorSearch, infrastructure_lifespan
 from aurora_backend.main import create_app
-from aurora_backend.shared.persistence.mongo import MongoSettings, connect_mongo
+from aurora_backend.shared.persistence.mongo import (
+    MongoConnection,
+    MongoSettings,
+    connect_mongo,
+)
 from aurora_backend.shared.persistence.vector_index.memory import InMemoryVectorIndex
+from aurora_backend.shared.persistence.vector_index.mongo import MongoVectorIndex
 from knowledge_fakes import FakeEmbedding, extract_here
 
 MONGODB_URI = os.environ.get("AURORA_TEST_MONGODB_URI", "")
@@ -37,7 +43,7 @@ def test_the_source_comes_from_the_environment() -> None:
     assert knowledge_source_from_env({}) is KnowledgeSource.SNAPSHOT
     assert knowledge_source_from_env({"AURORA_KB_SOURCE": " Mongo "}) is KnowledgeSource.MONGO
     with pytest.raises(ChatEngineConfigurationError, match="snapshot, mongo"):
-        knowledge_source_from_env({"AURORA_KB_SOURCE": "chroma"})
+        knowledge_source_from_env({"AURORA_KB_SOURCE": "outra"})
     fixtures = build_conversation_engine({"AURORA_KB_SOURCE": "mongo"})
     assert fixtures.description == "fixtures do protótipo (AURORA_KB_SOURCE ignorada)"
     assert fixtures.knowledge_source is KnowledgeSource.SNAPSHOT  # nada a ligar na subida
@@ -58,7 +64,7 @@ def test_mongo_source_is_unavailable_until_the_startup_connects_it() -> None:
         asyncio.run(engine.knowledge_service.retrieve("medida protetiva"))
 
 
-async def fake_vectors() -> VectorSearch:
+async def fake_vectors(_: object) -> VectorSearch:
     return VectorSearch(FakeEmbedding(), InMemoryVectorIndex())  # type: ignore[arg-type]
 
 
@@ -68,7 +74,7 @@ def test_mongo_source_without_mongo_or_vectors_does_not_start(
     monkeypatch.setenv("AURORA_CHAT_ENGINE", "base")
     monkeypatch.setenv("AURORA_KB_SOURCE", "mongo")
 
-    async def no_vectors() -> None:
+    async def no_vectors(_: object) -> None:
         return None
 
     for vectors in (fake_vectors, no_vectors):
@@ -77,7 +83,7 @@ def test_mongo_source_without_mongo_or_vectors_does_not_start(
                 lambda: None, load_vector_search=vectors, extract=extract_here, seed_base=False
             )
         )
-        error = pytest.raises(RuntimeError, match="AURORA_MONGODB_URI e AURORA_CHROMA_URL")
+        error = pytest.raises(RuntimeError, match="exige AURORA_MONGODB_URI")
         with error, TestClient(app):
             pass
 
@@ -99,12 +105,12 @@ def mongo_app(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, Mon
         asyncio.run(drop())
 
 
-def start(settings: MongoSettings, *, seed: bool) -> TestClient:
+def start(settings: MongoSettings, *, seed: bool, vectors: Any = fake_vectors) -> TestClient:
     return TestClient(
         create_app(
             lifespan=infrastructure_lifespan(
                 lambda: settings,
-                load_vector_search=fake_vectors,
+                load_vector_search=vectors,
                 extract=extract_here,
                 seed_base=seed,
             )
@@ -127,3 +133,35 @@ def test_chat_reads_the_active_version_in_mongo(mongo_app: MongoSettings) -> Non
     assert payload["sources"]
     assert all(snapshot.get(source["id"]) is not None for source in payload["sources"])
     assert payload["demo"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not MONGODB_URI, reason="AURORA_TEST_MONGODB_URI não definida")
+def test_startup_makes_the_vectors_missing_in_mongo(mongo_app: MongoSettings) -> None:
+    async def mongo_vectors(connection: MongoConnection | None) -> VectorSearch:
+        assert connection is not None
+        return VectorSearch(FakeEmbedding(), MongoVectorIndex(connection.database))  # type: ignore[arg-type]
+
+    async def forget_vectors() -> None:
+        connection = await connect_mongo(mongo_app)
+        await connection.database["chunk_vectors"].drop()
+        await connection.database["vector_collections"].drop()
+        await connection.close()
+
+    async def vector_counts() -> dict[str, int]:
+        connection = await connect_mongo(mongo_app)
+        index = MongoVectorIndex(connection.database)
+        counts = {name: await index.count(name) for name in await index.list_collections()}
+        await connection.close()
+        return counts
+
+    with start(mongo_app, seed=True, vectors=mongo_vectors):
+        pass
+    seeded = asyncio.run(vector_counts())
+    asyncio.run(forget_vectors())  # banco de antes dos vetores no Mongo
+    with start(mongo_app, seed=True, vectors=mongo_vectors) as client:
+        payload = client.post("/api/chat/messages", json=QUESTION).json()
+
+    assert seeded == {"kb_draft": 165, "kb_v0_03": 165}
+    assert asyncio.run(vector_counts()) == seeded
+    assert payload["knowledge_status"] == "found"
