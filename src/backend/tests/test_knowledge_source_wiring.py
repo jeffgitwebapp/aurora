@@ -59,7 +59,7 @@ def test_mongo_source_is_unavailable_until_the_startup_connects_it() -> None:
     engine = build_conversation_engine({"AURORA_CHAT_ENGINE": "base", "AURORA_KB_SOURCE": "mongo"})
     assert engine.knowledge_source is KnowledgeSource.MONGO
     assert engine.knowledge_base is engine.knowledge_service
-    assert "versão ativa no Mongo, BM25 + vetores (RRF)" in engine.description
+    assert "versão ativa no Mongo, busca por vetores (BM25 de reserva)" in engine.description
     with pytest.raises(KnowledgeUnavailableError):
         asyncio.run(engine.knowledge_service.retrieve("medida protetiva"))
 
@@ -165,3 +165,24 @@ def test_startup_makes_the_vectors_missing_in_mongo(mongo_app: MongoSettings) ->
     assert seeded == {"kb_draft": 165, "kb_v0_03": 165}
     assert asyncio.run(vector_counts()) == seeded
     assert payload["knowledge_status"] == "found"
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not MONGODB_URI, reason="AURORA_TEST_MONGODB_URI não definida")
+def test_app_starts_and_answers_by_words_with_the_model_offline(
+    mongo_app: MongoSettings, caplog: pytest.LogCaptureFixture
+) -> None:
+    model = FakeEmbedding()
+
+    async def vectors(connection: MongoConnection | None) -> VectorSearch:
+        assert connection is not None
+        return VectorSearch(model, MongoVectorIndex(connection.database))  # type: ignore[arg-type]
+
+    with start(mongo_app, seed=True, vectors=vectors):
+        pass
+    model.model, model.fail = "outro-modelo", True  # trocou o provedor e ele está fora
+    with start(mongo_app, seed=True, vectors=vectors) as client:
+        payload = client.post("/api/chat/messages", json=QUESTION).json()
+
+    assert payload["knowledge_status"] == "found"
+    assert "aurora.rebuild: vetores não gerados" in caplog.text

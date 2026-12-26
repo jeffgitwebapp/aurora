@@ -35,14 +35,14 @@ services:
     build:
       context: ./src/backend
     # Motor do chat e provedor de LLM (AURORA_CHAT_ENGINE, AURORA_LLM_*, chaves).
-    # Opcional: sem o arquivo, o backend sobe com as fixtures do protótipo.
+    # GEMINI_API_KEY é obrigatória com o Mongo: os vetores da base vêm da API do Gemini.
     env_file:
       - path: ./src/backend/.env
         required: false
     environment:
       AURORA_MONGODB_URI: mongodb://aurora_app:${AURORA_MONGO_APP_PASSWORD:?defina AURORA_MONGO_APP_PASSWORD no .env}@mongo:27017/aurora?authSource=aurora
       AURORA_MONGODB_DATABASE: aurora
-      # Chat na versão ativa publicada pela equipe, BM25 + vetores (G4/T5). Para voltar
+      # Chat na versão ativa publicada pela equipe, busca por vetores. Para voltar
       # ao snapshot do código: AURORA_KB_SOURCE=snapshot no .env da raiz.
       AURORA_KB_SOURCE: ${AURORA_KB_SOURCE:-mongo}
     ports:
@@ -59,10 +59,9 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      # Carregar o modelo de embeddings leva ~10 s localmente. Na primeira subida com o
-      # banco vazio, a importação da base (G3/T7) vetoriza 165 partes: ~32 s localmente.
-      # Folga para máquinas lentas.
-      start_period: 180s
+      # Normalmente sobe em segundos. Na primeira subida, ou ao trocar o modelo, gera os
+      # vetores da base: no plano gratuito do Gemini (100 textos por minuto), ~2 minutos.
+      start_period: 300s
 
   frontend:
     build:

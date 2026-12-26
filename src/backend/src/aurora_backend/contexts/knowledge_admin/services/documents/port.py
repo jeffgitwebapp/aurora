@@ -57,6 +57,12 @@ class DocumentRepository(Protocol):
         """Da mais recente para a mais antiga."""
         ...
 
+    async def set_version_embedding(
+        self, version_id: str, *, model: str, revision: str, dimensions: int
+    ) -> None:
+        """Registra o modelo que refez os vetores; o conteúdo da versão não muda."""
+        ...
+
     async def delete_version(self, version_id: str) -> None:
         """Só para versões que não estão ativas (limpeza O-09 e falhas na publicação)."""
         ...

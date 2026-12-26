@@ -6,8 +6,8 @@
 - **Acesso (G2):** sempre. Repositório no Mongo, se ligado, ou em memória; roda a carga
   inicial (perfis padrão e o primeiro admin pendente); o serviço de sessão da equipe
   fica em `app.state.access_service`.
-- **Busca vetorial:** ligada junto com o Mongo, que guarda os vetores. Carrega o modelo
-  de embeddings do disco e gera um vetor de aquecimento (O-08).
+- **Busca vetorial:** ligada junto com o Mongo, que guarda os vetores. Eles são
+  gerados pela API do Gemini (GEMINI_API_KEY).
 - **Gestão da base (G3):** só com a busca vetorial ligada. Documentos no Mongo (ou em
   memória, sem Mongo), fila de processamento iniciada (retoma o que ficou em
   `processing`), `app.state.document_management` e `app.state.version_publisher`. Sem
@@ -15,15 +15,14 @@
 - **Importação inicial (G3/T7):** com a gestão ligada e nenhuma versão no banco, a base
   empacotada (v0.03) é importada e publicada como demonstração, uma vez só.
   AURORA_KB_SEED=0 desliga.
-- **Vetores que faltam:** gerados na subida a partir dos trechos (banco anterior aos
-  vetores no Mongo, ou backup restaurado sem eles).
+- **Vetores que faltam:** gerados na subida a partir dos trechos (banco ou backup sem
+  vetores, ou troca do modelo). Com o modelo fora do ar, o app sobe assim mesmo e o chat
+  busca só por palavras.
 
 Sem AURORA_MONGODB_URI, Mongo e busca vetorial não são abertos e o app sobe como antes.
-Com ela, qualquer falha impede a subida (fail-fast): o `healthcheck` só passa depois
-que o modelo está carregado, então a primeira mensagem não espera o carregamento.
+Com ela, configuração inválida ou Mongo fora do ar impede a subida (fail-fast).
 """
 
-import asyncio
 import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -53,7 +52,7 @@ from aurora_backend.contexts.accounts.services.accounts.records import (
 from aurora_backend.contexts.accounts.services.accounts.service import AccountService
 from aurora_backend.contexts.conversation.services.embedding_model import (
     EmbeddingModel,
-    EmbeddingSettings,
+    EmbeddingModelUnavailableError,
     create_embedding_model,
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.vector_search import (
@@ -109,9 +108,7 @@ async def open_vector_search(
 ) -> VectorSearch | None:
     if connection is None:
         return None
-    model = create_embedding_model(EmbeddingSettings.from_env(env))
-    await asyncio.to_thread(model.warm_up)
-    return VectorSearch(embedding_model=model, index=MongoVectorIndex(connection.database))
+    return VectorSearch(create_embedding_model(env), index=MongoVectorIndex(connection.database))
 
 
 async def open_access_repository(connection: MongoConnection | None) -> AccessRepository:
@@ -190,9 +187,9 @@ def infrastructure_lifespan(
             else:
                 application.state.vector_search = vector_search
                 logger.info(
-                    "aurora.vector_search: modelo %s@%s carregado",
+                    "aurora.vector_search: ligada, vetores por %s (%s)",
                     vector_search.embedding_model.model,
-                    vector_search.embedding_model.revision[:12],
+                    vector_search.embedding_model.revision,
                 )
                 management = _document_management(
                     mongo, vector_search, application.state.access_service, extract
@@ -205,9 +202,16 @@ def infrastructure_lifespan(
                 )
                 if seed_base:
                     await import_base_once(management.processor, publisher)
-                await rebuild_missing_vectors(
-                    management.repository, vector_search.index, vector_search.embedding_model
-                )
+                try:
+                    await rebuild_missing_vectors(
+                        management.repository, vector_search.index, vector_search.embedding_model
+                    )
+                except EmbeddingModelUnavailableError as exc:
+                    logger.warning(
+                        "aurora.rebuild: vetores não gerados (%s); o chat busca só por palavras "
+                        "até a próxima subida",
+                        exc,
+                    )
                 resumed = await management.queue.start()
                 stack.push_async_callback(management.queue.stop)
                 application.state.document_management = management

@@ -1,6 +1,7 @@
 """Armazenamento em memória da gestão da base: sem Mongo e nos testes."""
 
 from collections.abc import Iterable
+from dataclasses import replace
 
 from aurora_backend.contexts.knowledge_admin.services.documents.models import (
     ActivePointer,
@@ -89,6 +90,16 @@ class InMemoryDocumentRepository:
     async def list_versions(self) -> tuple[KbVersion, ...]:
         return tuple(
             sorted(self._versions.values(), key=lambda v: parse_version(v.id), reverse=True)
+        )
+
+    async def set_version_embedding(
+        self, version_id: str, *, model: str, revision: str, dimensions: int
+    ) -> None:
+        self._versions[version_id] = replace(
+            self._versions[version_id],
+            embedding_model=model,
+            embedding_revision=revision,
+            embedding_dimensions=dimensions,
         )
 
     async def delete_version(self, version_id: str) -> None:

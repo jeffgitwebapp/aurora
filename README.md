@@ -70,7 +70,8 @@ aurora/
 │   │   │       │       ├── guardrail/         # Limite de escopo (diagnóstico, prescrição, parecer)
 │   │   │       │       ├── small_talk/        # Saudação, agradecimento e despedida
 │   │   │       │       ├── content_offer/     # Oferta do guia de segurança
-│   │   │       │       ├── knowledge_base/    # Snapshot da base, BM25 e seletores de trechos via LLM
+│   │   │       │       ├── embedding_model/   # Porta de vetores e adaptador Gemini
+│   │   │       │       ├── knowledge_base/    # Busca na base (vetores e BM25) e seletores de trechos via LLM
 │   │   │       │       ├── language_model/    # Porta LLM e adaptadores Gemini e Claude
 │   │   │       │       ├── grounded_answer/   # Redação ancorada nos trechos (prompt system_v1_2.md)
 │   │   │       │       ├── answer_guardrail/  # Guardrail de saída determinístico
@@ -121,7 +122,7 @@ O `handle_send_message` executa as etapas sempre nesta ordem; a primeira que dec
 2. **Limite de escopo** (sem LLM): diagnóstico, prescrição ou parecer individual → texto fixo de limite.
 3. **Conversa social** (sem LLM): só saudação, agradecimento ou despedida → texto fixo.
 4. **Oferta de conteúdo** (sem LLM): convite opcional ao guia de segurança.
-5. **Recuperação (RAG):** BM25 traz até 30 candidatos da base curada; o LLM escolhe até 5 trechos (no modo agêntico, pode pedir até 2 buscas extras). Sem trecho → acolhimento se for relato pessoal, senão "não sei".
+5. **Recuperação (RAG):** a busca por significado (vetores do Gemini) traz até 30 candidatos da base publicada; se os vetores falharem, ou com a base do código, a busca é por palavras (BM25); o LLM escolhe até 5 trechos (no modo agêntico, pode pedir até 2 buscas extras). Sem trecho → acolhimento se for relato pessoal, senão "não sei".
 6. **Redação ancorada:** o LLM escreve segmentos citando os ids das fontes, que viram marcadores `[n]`.
 7. **Guardrail de saída** (sem LLM): reprova a resposta inteira se faltar citação ou houver diagnóstico, prescrição, decisão pela usuária, contato ou link não autorizado → `503`.
 
@@ -362,12 +363,13 @@ O backend decide o que responder; o frontend só exibe o texto de `reply`, as fo
 
 | Variável | Valores | Efeito |
 |---|---|---|
-| `AURORA_CHAT_ENGINE` | `fixtures` (padrão), `base`, `llm` | `fixtures`: frases de teste do protótipo; `base`: base curada com busca BM25, sem LLM; `llm`: BM25 + seleção de trechos e redação pelo LLM, com guardrail de saída |
+| `AURORA_CHAT_ENGINE` | `fixtures` (padrão), `base`, `llm` | `fixtures`: frases de teste do protótipo; `base`: busca na base curada, sem LLM; `llm`: a mesma busca + seleção de trechos e redação pelo LLM, com guardrail de saída |
 | `AURORA_LLM_PROVIDER` | `gemini` (padrão), `claude` | Provedor do LLM no motor `llm`; trocar não exige mudança de código |
 | `AURORA_LLM_MODEL` | padrão `gemini-3.5-flash-lite` | Modelo do provedor (ex.: `claude-opus-5-5`) |
-| `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` | chave | Chave do provedor escolhido; nunca no repositório |
+| `GEMINI_API_KEY` | chave | Gera os vetores da busca: **obrigatória com o Mongo ligado**, em qualquer motor e mesmo com o Claude. É também a chave do LLM Gemini. Nunca no repositório |
+| `ANTHROPIC_API_KEY` | chave | Só se o LLM for o Claude; nunca no repositório |
 | `AURORA_AGENTIC_SEARCH` | `false` (padrão), `true` | Só no motor `llm`: o LLM pode pedir até 2 buscas extras com termos técnicos quando a mensagem usa palavras do dia a dia |
-| `AURORA_KB_SOURCE` | `snapshot` (padrão no código), `mongo` (padrão no `docker-compose.yml`) | Só nos motores `base` e `llm` (nas fixtures é ignorada). `snapshot`: a base do código, busca BM25. `mongo`: a versão ativa publicada pela equipe em `/api/knowledge/versions`, busca BM25 + vetores (RRF); publicar ou ativar outra versão vale na mensagem seguinte. Exige `AURORA_MONGODB_URI`; sem ela o backend não sobe, e sem versão ativa o chat responde 503 |
+| `AURORA_KB_SOURCE` | `snapshot` (padrão no código), `mongo` (padrão no `docker-compose.yml`) | Só nos motores `base` e `llm` (nas fixtures é ignorada). `snapshot`: a base do código, busca BM25. `mongo`: a versão ativa publicada pela equipe em `/api/knowledge/versions`, busca por vetores, com BM25 de reserva; publicar ou ativar outra versão vale na mensagem seguinte. Exige `AURORA_MONGODB_URI`; sem ela o backend não sobe, e sem versão ativa o chat responde 503 |
 
 Valor inválido ou chave ausente impedem a subida do backend; não há troca silenciosa de motor. O log de subida mostra o motor ativo (`aurora.chat_engine: ...`).
 
@@ -429,6 +431,6 @@ npm run build
 
 1. **Conversa anônima só em memória:** as mensagens existem apenas no estado React enquanto a aba estiver aberta. Ao recarregar (F5) ou fechar a página, o histórico é descartado. O frontend não grava a conversa em `localStorage`, `sessionStorage` ou cookies.
 2. **Logs só com metadados:** o `decision_trace` registra motor, modelo, versão da base e do prompt, tokens, duração e ids das fontes. Mensagem, resposta e trechos nunca vão ao log.
-3. **Provedor externo de LLM:** no motor `llm`, a mensagem e os trechos selecionados são enviados ao provedor configurado (Gemini ou Claude). Nos motores `fixtures` e `base` não há chamada externa. Triagem, escopo, small talk, oferta e guardrail de saída nunca usam LLM.
+3. **Provedor externo de LLM:** no motor `llm`, a mensagem e os trechos selecionados são enviados ao provedor configurado (Gemini ou Claude). Nos motores `base` e `llm` com `AURORA_KB_SOURCE=mongo` (padrão no Compose), a mensagem também é enviada à API do Gemini para gerar o vetor da busca. No plano gratuito, o Google pode usar esses textos: ative o faturamento antes de receber relatos reais. Só o motor `fixtures`, ou o `base` com `snapshot`, não envia mensagens para fora. Triagem, escopo, small talk, oferta e guardrail de saída nunca usam LLM.
 4. **Área logada em memória do processo:** contas, conversas salvas, diário e plano de segurança ficam na memória do backend (conteúdo cifrado com AES-GCM) e se perdem quando o processo reinicia. Não há banco de dados.
 5. **Regras provisórias:** as listas de triagem, escopo, oferta e relato pessoal são provisórias e dependem de curadoria especializada; a base de conhecimento tem trechos ainda em revisão (por isso as respostas trazem `demo: true`).

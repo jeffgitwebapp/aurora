@@ -1,8 +1,8 @@
 """Porta para o modelo que transforma texto em vetores (embeddings).
 
 Os serviços de domínio (busca vetorial, publicação da base) dependem só desta porta.
-Só o adaptador importa a biblioteca do modelo. O modelo roda no próprio backend:
-o texto da usuária não sai do servidor para ser vetorizado (GU-09).
+Só o adaptador importa a biblioteca do modelo. Com o Gemini, o texto da usuária vai para
+a API do Google para ser vetorizado (GU-11).
 """
 
 from typing import Protocol

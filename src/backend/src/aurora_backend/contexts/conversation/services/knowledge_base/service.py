@@ -7,14 +7,15 @@ trechos que respondem à mensagem. Sem candidatos ou sem escolha, o resultado é
 Com um seletor agêntico (F4), o LLM pode pedir até `max_extra_searches` buscas com
 termos técnicos; o serviço roda o BM25 com esses termos e soma os candidatos.
 
-Com busca vetorial (G4/T2) e uma versão que tem coleção de vetores, a lista de
-candidatos junta BM25 e vetores pela posição de cada trecho em cada lista (RRF, k=60);
-as buscas extras do modo agêntico também são híbridas.
+Com busca vetorial e uma versão que tem coleção de vetores, os candidatos vêm só dos
+vetores: no gemini-embedding-2, somar o BM25 piora o resultado (GU-11). As buscas extras do
+modo agêntico seguem a mesma regra. Sem vetores disponíveis, a busca segue com o BM25.
 
 A base vem de uma fonte (G4/T1): o snapshot ou a versão publicada no Mongo. O índice
 BM25 é refeito só quando a versão muda; cada mensagem usa uma versão do começo ao fim.
 """
 
+import logging
 from dataclasses import dataclass
 
 from aurora_backend.contexts.conversation.services.decision_trace.service import (
@@ -55,7 +56,11 @@ from aurora_backend.contexts.conversation.services.knowledge_base.source import 
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.vector_search import (
     VectorChunkSearch,
+    VectorSearchUnavailableError,
 )
+
+# Filho do logger do uvicorn: aparece no log do container.
+LOGGER = logging.getLogger("uvicorn.error.aurora.knowledge")
 
 DEFAULT_TOP_K = 5
 DEFAULT_CANDIDATES = 30
@@ -64,12 +69,10 @@ DEFAULT_MAX_EXTRA_SEARCHES = 2
 EXTRA_SEARCH_CANDIDATES = 15
 # Só para o modo sem seletor (BM25 puro); ver registro de execução da F1 no plano.
 DEFAULT_SCORE_THRESHOLD = 2.0
-# Só para o modo sem seletor com vetores (G4/T4, evals/v1_2/run_hybrid_eval.py): a maior
-# similaridade de uma pergunta fora da base foi 0,8514 no e5-small; acima dela, os vetores
-# sozinhos não dão fonte a pergunta fora da base.
-DEFAULT_MIN_SIMILARITY = 0.86
-# Constante do RRF: 60 é o valor usual; amortece a diferença entre as primeiras posições.
-RRF_K = 60
+# Só para o modo sem seletor, com vetores (evals/v1_2/run_vector_eval.py, 26/12/2026): no
+# gemini-embedding-2 nenhuma das 30 perguntas fora da base chegou a 0,66, e o recall@5 fica
+# em 93,6%. Vale só para este modelo: outro modelo exige medir de novo.
+DEFAULT_MIN_SIMILARITY = 0.66
 CURATED_SUMMARY_LABEL = "resumo da curadoria Aurora, não é o texto da fonte"
 
 
@@ -111,32 +114,11 @@ def _passage(chunk: KnowledgeChunk, kb_version: str) -> KnowledgePassage:
 
 @dataclass(frozen=True)
 class Candidate:
-    """Trecho candidato com as notas de cada busca (None: não veio daquela busca)."""
+    """Trecho candidato com a nota da busca que o trouxe (a outra fica None)."""
 
     chunk: KnowledgeChunk
     bm25: float | None
     similarity: float | None
-    fused: float
-
-
-def fuse(
-    bm25: list[tuple[KnowledgeChunk, float]],
-    vectors: list[tuple[KnowledgeChunk, float]],
-    k: int = RRF_K,
-) -> list[Candidate]:
-    """RRF: soma 1/(k + posição) de cada lista; empate fica com a ordem do BM25."""
-    scores: dict[str, float] = {}
-    found: dict[str, KnowledgeChunk] = {}
-    bm25_by_id = {chunk.id: score for chunk, score in bm25}
-    similarity_by_id = {chunk.id: score for chunk, score in vectors}
-    for ranking in (bm25, vectors):
-        for position, (chunk, _) in enumerate(ranking, start=1):
-            found.setdefault(chunk.id, chunk)
-            scores[chunk.id] = scores.get(chunk.id, 0.0) + 1 / (k + position)
-    order = sorted(found, key=lambda chunk_id: scores[chunk_id], reverse=True)
-    return [
-        Candidate(found[i], bm25_by_id.get(i), similarity_by_id.get(i), scores[i]) for i in order
-    ]
 
 
 @dataclass(frozen=True)
@@ -163,6 +145,10 @@ class _IndexedBase:
 
     def by_id(self) -> dict[str, KnowledgeChunk]:
         return {chunk.id: chunk for chunk in self.chunks}
+
+
+def _words_only(base: _IndexedBase, query: str) -> list[Candidate]:
+    return [Candidate(chunk, score, None) for chunk, score in base.rank(query)]
 
 
 class KnowledgeBaseService:
@@ -225,24 +211,32 @@ class KnowledgeBaseService:
         return base
 
     async def candidates(self, message: str) -> list[Candidate]:
-        """Candidatos da versão ativa: híbridos quando há vetores, senão só BM25."""
+        """Candidatos da versão ativa: por vetores quando há, senão só BM25."""
         return await self._search(await self._current(), message)
 
     async def _search(self, base: _IndexedBase, query: str) -> list[Candidate]:
-        bm25 = base.rank(query)
         collection = base.repository.vector_collection
         if self._vector_search is None or collection is None:
-            return [Candidate(chunk, score, None, score) for chunk, score in bm25]
+            return _words_only(base, query)
+        try:
+            vectors = await self._vectors(base, self._vector_search, collection, query)
+        except VectorSearchUnavailableError as exc:
+            LOGGER.warning("aurora.knowledge: sem vetores, busca só por palavras (%s)", exc)
+            return _words_only(base, query)
+        return [Candidate(chunk, None, similarity) for chunk, similarity in vectors]
+
+    async def _vectors(
+        self, base: _IndexedBase, search: VectorChunkSearch, collection: str, query: str
+    ) -> list[tuple[KnowledgeChunk, float]]:
         expected = base.repository.embedding_model
-        if expected is not None and expected != self._vector_search.model:
-            # A ativação já confere o modelo (G3/T6); aqui é a última barreira.
-            raise KnowledgeUnavailableError(
-                f"A versão {base.kb_version} usa outro modelo de vetores ({expected})."
+        if expected is not None and expected != search.model:
+            # Troca de modelo ainda não concluída: os vetores não são comparáveis.
+            raise VectorSearchUnavailableError(
+                f"a versão {base.kb_version} usa outro modelo de vetores: {expected}"
             )
         by_id = base.by_id()  # só trechos pesquisáveis: internos e pendentes ficam fora
-        hits = await self._vector_search.search(query, collection, self._candidates)
-        vectors = [(by_id[i], similarity) for i, similarity in hits if i in by_id]
-        return fuse(bm25, vectors)
+        hits = await search.search(query, collection, self._candidates)
+        return [(by_id[i], similarity) for i, similarity in hits if i in by_id]
 
     def _passes_threshold(self, candidate: Candidate) -> bool:
         if candidate.bm25 is not None and candidate.bm25 >= self._threshold:

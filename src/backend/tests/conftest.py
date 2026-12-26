@@ -8,10 +8,7 @@ import os
 
 import pytest
 
-INTEGRATION_VARIABLES = (
-    "AURORA_TEST_MONGODB_URI",
-    "AURORA_TEST_EMBEDDING_MODEL_DIR",
-)
+INTEGRATION_VARIABLES = ("AURORA_TEST_MONGODB_URI",)
 
 
 def pytest_configure(config: pytest.Config) -> None:

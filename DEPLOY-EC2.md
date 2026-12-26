@@ -16,9 +16,9 @@ O endereço acima usa HTTP na porta 80. HTTPS ainda não está configurado.
 
 > [!WARNING]
 > **Não publique a versão com MongoDB (G6) na instância atual.**
-> Medido em 26/12/2026: 913 MB de memória, sem swap, e 584 MB de disco livre. Só
-> a aplicação usa ~1,2 GB, e as imagens não cabem no disco. O site no ar pode
-> cair. Antes, aumente a máquina: veja [Tamanho da instância](#tamanho-da-instância).
+> Medido em 26/12/2026: 584 MB de disco livre, e a imagem do Mongo sozinha ocupa
+> 1,57 GB. O site no ar pode cair. Antes, resolva o disco: veja
+> [Tamanho da instância](#tamanho-da-instância). Não é preciso trocar a instância.
 
 ## Arquitetura do deploy
 
@@ -67,10 +67,33 @@ nem reescreve.
 
 ### Tamanho da instância
 
-| Recurso | Mínimo para a G6 | Recomendado |
-|---|---|---|
-| Memória | 3 GB | 4 GB (por exemplo, `t3.medium`) |
-| Disco | 10 GB livres | volume de 30 GB |
+| Recurso | Mínimo para a G6 | Recomendado | EC2 atual (26/12/2026) |
+|---|---|---|---|
+| Memória | 1 GB | 2 GB | 913 MB: a aplicação usa ~300 MB no teste local, então deve caber; confira lá |
+| Disco | 4 GB livres | 8 GB livres | 584 MB livres: **não cabe** |
+
+O que ocupa o disco: Mongo 1,57 GB, backend 0,53 GB, frontend 0,07 GB e dados
+iniciais 0,2 GB. A folga é para baixar versões novas e guardar backups.
+
+**Opção 1: aumentar só o disco.** Mantém a instância. Oito GB a mais custam
+cerca de US$ 1 por mês (estimativa; confira o preço da região). O disco pode
+crescer, mas não diminuir depois.
+
+1. Na AWS, em **EC2 → Volumes**, crie um *snapshot* do volume da instância.
+2. No mesmo volume, use **Actions → Modify volume** e informe o tamanho novo
+   (por exemplo, de 8 para 16 GB).
+3. Na EC2, veja o nome do disco e da partição raiz com `lsblk`. Depois, com os
+   nomes que aparecerem (aqui, disco `nvme0n1` e partição 1; em outras instâncias, `xvda`):
+
+   ```bash
+   sudo growpart /dev/nvme0n1 1
+   sudo xfs_growfs -d /
+   df -h /
+   ```
+
+**Opção 2: MongoDB Atlas gratuito.** O Mongo sai da EC2, sem custo. Em troca, os
+dados da equipe e da base ficam num serviço externo, o disco continua apertado
+e o Compose de produção precisa ser adaptado. Não foi testado.
 
 Confira antes do deploy, dentro da EC2 (só consulta):
 
@@ -276,11 +299,16 @@ com uma mensagem e a versão que está no ar continua rodando.
    ```
 
 3. Acrescente ao `/opt/aurora/backend.env` (crie como na seção do motor do chat,
-   se ainda não existir) a URI com **a mesma senha do `aurora_app`**:
+   se ainda não existir) a URI com **a mesma senha do `aurora_app`** e a chave do
+   Gemini, que gera os vetores da busca:
 
    ```
    AURORA_MONGODB_URI=mongodb://aurora_app:<senha do aurora_app>@mongo:27017/aurora?authSource=aurora
+   GEMINI_API_KEY=<chave criada em https://aistudio.google.com/apikey>
    ```
+
+   **Sem a `GEMINI_API_KEY` o backend não sobe**, em qualquer motor do chat e
+   mesmo com o Claude como LLM. O workflow não confere essa chave: confira você.
 
    O Compose já define `AURORA_KB_SOURCE=mongo` e `AURORA_MONGODB_DATABASE`;
    não repita no arquivo.
@@ -292,8 +320,8 @@ com uma mensagem e a versão que está no ar continua rodando.
 **Primeira subida (pastas de dados vazias).** O Mongo cria o usuário
 `aurora_app`; o backend cria os perfis e o admin `jjs@cesar.school` com a senha
 padrão `admin` e troca obrigatória, importa a base do código como versão `v0.03`
-(29 documentos, 81 trechos) e gera os vetores. No teste local levou 77 s; dê até
-5 minutos na EC2. O log mostra:
+(29 documentos, 81 trechos) e gera os vetores pela API do Gemini. No teste local
+levou 1 min 53 s, quase tudo espera pelo limite gratuito; dê até 5 minutos na EC2. O log mostra:
 
 ```bash
 cd /opt/aurora
@@ -346,16 +374,16 @@ sudo docker compose -f docker-compose.prod.yml restart backend
 Copie os backups para fora da EC2 (por `scp`) e guarde-os com o mesmo cuidado
 das senhas.
 
-**Recriar os vetores.** O backend gera na subida os que faltarem. Para refazer
-todos:
+**Recriar os vetores.** O backend gera na subida os que faltarem ou forem de outro
+modelo. Para refazer todos (gasta a cota do Gemini):
 
 ```bash
 sudo docker compose -f docker-compose.prod.yml exec backend python scripts/rebuild_vector_index.py
 ```
 
 **Memória.** No teste local do Compose de produção (G6/T3), depois de algumas
-perguntas ao chat: backend com o modelo de embeddings ~1 GB, Mongo ~170 MB
-(cache limitado a 0,25 GB), frontend ~10 MB: **~1,2 GB no total**.
+perguntas ao chat: backend ~90 MB, Mongo ~200 MB (cache limitado a 0,25 GB),
+frontend ~10 MB: **~300 MB no total**. Medido de novo em 26/12/2026.
 Na EC2, confira com `sudo docker stats --no-stream`.
 
 ### Motor do chat e LLM (v1.2)
@@ -365,7 +393,8 @@ O backend escolhe o motor do chat por variável de ambiente
 conhecimento sem LLM) ou `llm` (base de conhecimento com seleção e redação pelo
 LLM). Essas variáveis e a chave do provedor ficam em `/opt/aurora/backend.env`,
 **separado** do `/opt/aurora/.env`, que o workflow reescreve a cada deploy.
-Sem o `backend.env`, o backend sobe com `fixtures`.
+O Compose de produção liga o Mongo, então o arquivo precisa ter também a
+`AURORA_MONGODB_URI` e a `GEMINI_API_KEY` (veja [Mongo](#mongo-g6)).
 
 Criar o arquivo uma vez (só o root lê):
 
@@ -383,9 +412,10 @@ AURORA_LLM_MODEL=gemini-3.5-flash-lite
 GEMINI_API_KEY=<chave criada em https://aistudio.google.com/apikey>
 ```
 
-Para usar o Claude no lugar do Gemini, troque as três últimas linhas por
-`AURORA_LLM_PROVIDER=claude`, `AURORA_LLM_MODEL=claude-opus-5-5` e
-`ANTHROPIC_API_KEY=<chave>`. Nada no código muda.
+Para usar o Claude como LLM, troque as linhas `AURORA_LLM_*` por
+`AURORA_LLM_PROVIDER=claude` e `AURORA_LLM_MODEL=claude-opus-5-5` e acrescente
+`ANTHROPIC_API_KEY=<chave>`. **Mantenha a `GEMINI_API_KEY`**: ela continua
+gerando os vetores. Nada no código muda.
 
 Busca reformulada (F4, opcional, desligada por padrão): acrescente
 `AURORA_AGENTIC_SEARCH=true` para o modelo poder pedir até 2 buscas extras com
@@ -402,7 +432,7 @@ sudo docker compose -f docker-compose.prod.yml logs --tail=30 backend
 ```
 
 O log de subida mostra o motor ativo, por exemplo
-`aurora.chat_engine: base v0.03, BM25 + seleção e redação por gemini/gemini-3.5-flash-lite`.
+`aurora.chat_engine: base: versão ativa no Mongo, busca por vetores (BM25 de reserva) + seleção e redação por gemini/gemini-3.5-flash-lite`.
 Se o motor for inválido ou faltar a chave, o backend não sobe e o log diz o
 motivo; para voltar ao estado seguro, use `AURORA_CHAT_ENGINE=fixtures`.
 
@@ -410,7 +440,9 @@ Cuidados:
 
 - Use uma chave do Gemini diferente da usada no desenvolvimento.
 - No plano gratuito do Gemini, o Google pode usar os dados enviados para
-  melhorar seus produtos: **só dados sintéticos**, nunca relatos reais.
+  melhorar seus produtos: **só dados sintéticos**, nunca relatos reais. Isso vale
+  também para o motor `base`, porque a pergunta vai ao Gemini para gerar o
+  vetor. Ative o faturamento da chave antes do uso real.
 - A cota gratuita é por projeto; com várias pessoas testando ao mesmo tempo,
   podem aparecer erros `503`, que o front mostra como erro técnico.
 - Cada resposta com fonte leva cerca de 6 a 8 s (duas chamadas ao LLM).
@@ -436,6 +468,10 @@ Cuidados:
   `mongo.env` e a URI do `backend.env`; como o `aurora_app` só é criado com a
   pasta de dados vazia, corrigir a senha depois exige `db.changeUserPassword`
   (ou apagar `/opt/aurora/data/mongo` se ainda não houver nada a guardar).
+- **Backend reiniciando com `GEMINI_API_KEY não definida`**: acrescente a chave ao
+  `backend.env` e recrie o backend, como em [Motor do chat](#motor-do-chat-e-llm-v12).
+- **Log `sem vetores, busca só por palavras`**: o chat continua respondendo, com
+  menos acerto. O motivo aparece entre parênteses: cota, chave ou Gemini fora do ar.
 - **Site indisponível apesar do deploy concluído**: confira se a regra TCP 80
   do Security Group permite o tráfego esperado, se os containers estão em
   execução e se o DNS público continua associado à instância.

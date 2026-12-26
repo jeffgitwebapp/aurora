@@ -1,7 +1,8 @@
 # Produção (EC2, /opt/aurora). Segredos em arquivos criados à mão na EC2 (root, chmod 600),
 # nunca reescritos pelo workflow:
 #   mongo.env   -> MONGO_INITDB_ROOT_PASSWORD e AURORA_MONGO_APP_PASSWORD (obrigatório)
-#   backend.env -> AURORA_MONGODB_URI (mesma senha do aurora_app), motor do chat e LLM
+#   backend.env -> AURORA_MONGODB_URI (mesma senha do aurora_app), GEMINI_API_KEY (vetores
+#                  e LLM) e motor do chat
 # O .env ao lado deste arquivo é reescrito a cada deploy (IMAGE_OWNER, IMAGE_TAG).
 # Dados e vetores: /opt/aurora/data/mongo (AURORA_DATA_DIR muda a pasta).
 # Mongo sem porta no host: só o frontend publica a porta 80.
@@ -11,7 +12,7 @@ services:
     image: mongo:9.0.9
     restart: unless-stopped
     # Cache do WiredTiger limitado: a base é pequena e a instância divide a memória
-    # com o backend (modelo de embeddings).
+    # com o backend.
     command: ["--wiredTigerCacheSizeGB", "0.25"]
     env_file:
       - path: mongo.env
@@ -42,13 +43,13 @@ services:
     image: ghcr.io/${IMAGE_OWNER:?Set IMAGE_OWNER}/aurora-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     # backend.env: AURORA_MONGODB_URI (obrigatória com AURORA_KB_SOURCE=mongo), motor do
-    # chat e LLM (AURORA_CHAT_ENGINE, AURORA_LLM_*, chave do provedor).
+    # chat e LLM (AURORA_CHAT_ENGINE, AURORA_LLM_*) e GEMINI_API_KEY (obrigatória).
     env_file:
       - path: backend.env
         required: false
     environment:
       AURORA_MONGODB_DATABASE: aurora
-      # Chat na versão ativa publicada pela equipe (BM25 + vetores).
+      # Chat na versão ativa publicada pela equipe (busca por vetores).
       AURORA_KB_SOURCE: mongo
     expose:
       - "8000"
@@ -64,7 +65,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      # Modelo de embeddings e, na primeira subida, importação e vetorização da base.
+      # Folga para a primeira subida: importação da base e vetores pela API do Gemini.
       start_period: 300s
 
   frontend:

@@ -1,9 +1,7 @@
-"""Subida com busca vetorial (modelo local + vetores no Mongo) e o modelo embutido na imagem."""
+"""Subida com busca vetorial (vetores no Mongo, gerados pela API do Gemini)."""
 
 import asyncio
 import logging
-import re
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -12,8 +10,7 @@ from fastapi.testclient import TestClient
 from aurora_backend.contexts.conversation.services.embedding_model import (
     EmbeddingModelConfigurationError,
 )
-from aurora_backend.contexts.conversation.services.embedding_model.local_e5 import (
-    MODEL_FILES,
+from aurora_backend.contexts.conversation.services.embedding_model.gemini import (
     MODEL_ID,
     MODEL_REVISION,
 )
@@ -22,27 +19,22 @@ from aurora_backend.main import create_app
 from aurora_backend.shared.persistence.mongo import MongoConnection
 from aurora_backend.shared.persistence.vector_index import InMemoryVectorIndex
 
-DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
-
 
 class LoadedModel:
     model = MODEL_ID
     revision = MODEL_REVISION
-    dimensions = 384
+    dimensions = 768
 
 
-def test_without_mongo_the_model_is_not_loaded() -> None:
-    env = {"AURORA_EMBEDDING_MODEL_DIR": "/nao/existe"}
-
-    assert asyncio.run(open_vector_search(None, env)) is None
+def test_without_mongo_the_key_is_not_needed() -> None:
+    assert asyncio.run(open_vector_search(None, {})) is None
 
 
-def test_mongo_with_missing_model_prevents_startup(tmp_path: Path) -> None:
-    env = {"AURORA_EMBEDDING_MODEL_DIR": str(tmp_path)}
+def test_mongo_without_the_gemini_key_prevents_startup() -> None:
     connection = MongoConnection(MagicMock(), "aurora")
 
     with pytest.raises(EmbeddingModelConfigurationError):
-        asyncio.run(open_vector_search(connection, env))
+        asyncio.run(open_vector_search(connection, {}))
 
 
 def test_app_exposes_vector_search_while_running(caplog: pytest.LogCaptureFixture) -> None:
@@ -60,7 +52,7 @@ def test_app_exposes_vector_search_while_running(caplog: pytest.LogCaptureFixtur
         assert app.state.mongo is None
 
     assert app.state.vector_search is None
-    assert f"modelo {MODEL_ID}@{MODEL_REVISION[:12]} carregado" in caplog.text
+    assert f"vetores por {MODEL_ID} ({MODEL_REVISION})" in caplog.text
 
 
 def test_failed_vector_search_prevents_startup() -> None:
@@ -71,15 +63,3 @@ def test_failed_vector_search_prevents_startup() -> None:
 
     with pytest.raises(EmbeddingModelConfigurationError), TestClient(app):
         pass
-
-
-def test_dockerfile_embeds_the_pinned_model_and_runs_offline() -> None:
-    dockerfile = DOCKERFILE.read_text(encoding="utf-8")
-    args = dict(re.findall(r"^ARG (EMBEDDING_\w+)=(\S+)$", dockerfile, flags=re.MULTILINE))
-
-    assert args["EMBEDDING_MODEL"] == MODEL_ID
-    assert args["EMBEDDING_REVISION"] == MODEL_REVISION
-    for name in MODEL_FILES:
-        assert name in dockerfile
-    assert "HF_HUB_OFFLINE=1" in dockerfile
-    assert "AURORA_EMBEDDING_MODEL_DIR=/app/models/multilingual-e5-small" in dockerfile

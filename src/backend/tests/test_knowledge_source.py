@@ -84,7 +84,7 @@ async def publish(repository: Any, version_id: str, chunks: tuple[KnowledgeChunk
             parent=None,
             document_ids=("d1",),
             chunk_count=len(chunks),
-            embedding_model="intfloat/multilingual-e5-small",
+            embedding_model="gemini-embedding-2",
             embedding_revision="614241f6",
             embedding_dimensions=384,
             vector_collection=vector_collection_for(version_id),

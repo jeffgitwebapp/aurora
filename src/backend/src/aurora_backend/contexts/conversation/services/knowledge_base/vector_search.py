@@ -3,15 +3,13 @@
 Cada trecho vira um ou mais vetores na coleção da versão (`<trecho>::<n>`, G3/T3); aqui a
 mensagem vira um vetor pelo mesmo modelo, e as partes são juntadas no trecho, com a
 maior similaridade entre elas. Trechos internos ficam de fora. Modelo, coleção ou
-índice indisponíveis são falha fechada (KnowledgeUnavailableError → 503).
+índice indisponíveis levantam VectorSearchUnavailableError, e o serviço da base segue só
+com a busca por palavras.
 """
 
 from aurora_backend.contexts.conversation.services.embedding_model.port import (
     EmbeddingModel,
     EmbeddingModelUnavailableError,
-)
-from aurora_backend.contexts.conversation.services.knowledge.port import (
-    KnowledgeUnavailableError,
 )
 from aurora_backend.shared.persistence.vector_index.port import (
     CollectionNotFoundError,
@@ -22,7 +20,10 @@ from aurora_backend.shared.persistence.vector_index.port import (
 
 # Cada trecho tem em média ~2 vetores (texto em partes + resumo); 3 por trecho sobra.
 PASSAGES_PER_CHUNK = 3
-UNAVAILABLE = "Busca vetorial indisponível."
+
+
+class VectorSearchUnavailableError(RuntimeError):
+    """Sem vetores para esta busca. A mensagem nunca traz o texto da usuária."""
 
 
 class VectorChunkSearch:
@@ -47,7 +48,7 @@ class VectorChunkSearch:
             VectorIndexError,
             CollectionNotFoundError,
         ) as exc:
-            raise KnowledgeUnavailableError(UNAVAILABLE) from exc
+            raise VectorSearchUnavailableError(f"{type(exc).__name__}: {exc}") from exc
         best: dict[str, float] = {}
         for match in matches:
             chunk_id = match.metadata.get("chunk_id")

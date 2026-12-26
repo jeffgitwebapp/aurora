@@ -7,7 +7,7 @@ AURORA_CHAT_ENGINE:
 
 AURORA_KB_SOURCE (motores base e llm; padrão snapshot, G4/T3):
 - snapshot: o snapshot versionado no código, só BM25 (comportamento anterior);
-- mongo: a versão ativa publicada pela equipe, BM25 + vetores (RRF). A fonte é ligada na
+- mongo: a versão ativa publicada pela equipe, por vetores (BM25 de reserva). Ligada na
   subida (lifespan) e exige Mongo e busca vetorial; sem eles o app não sobe.
   No motor fixtures a fonte não tem efeito (o log de subida avisa).
 
@@ -127,7 +127,7 @@ def build_conversation_engine(env: Mapping[str, str] = os.environ) -> Conversati
 
     if source is KnowledgeSource.MONGO:
         knowledge: Any = PendingSource()
-        base_description = "base: versão ativa no Mongo, BM25 + vetores (RRF)"
+        base_description = "base: versão ativa no Mongo, busca por vetores (BM25 de reserva)"
     else:
         knowledge = KnowledgeBaseRepository.from_file()
         base_description = f"base {knowledge.kb_version} (snapshot), BM25"

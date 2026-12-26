@@ -1,6 +1,6 @@
 # Banco de dados e base vetorial da Aurora
 
-Como a Aurora guarda e busca informação: o MongoDB, os vetores, o modelo
+Como a Aurora guarda e busca informação: o MongoDB, os vetores, o serviço
 que os gera, e como remontar tudo do zero.
 
 | | |
@@ -31,24 +31,26 @@ A Aurora usa **um banco só, o MongoDB**. Ele guarda dois tipos de informação:
 - **Os vetores**, para a busca por significado. São um **índice derivado**: podem ser
   apagados e refeitos a partir dos trechos.
 
-O Mongo **guarda** os vetores, mas quem os **compara** é o backend, em memória. Veja
-[por que é assim](#por-que-a-comparação-é-feita-no-backend).
+São três papéis: a API do **Gemini gera** os vetores, o **Mongo guarda** e o **backend
+compara**, em memória. Veja [por que é assim](#por-que-a-comparação-é-feita-no-backend).
 
-> Até 26/12/2026 os vetores ficavam em outro banco, o ChromaDB. Ele foi removido, e a
-> Aurora não o usa mais.
+> Em 26/12/2026 saíram duas peças antigas: o banco ChromaDB, que guardava os vetores, e o
+> modelo local `multilingual-e5-small`, que os gerava. A Aurora não usa mais nenhum dos dois.
 
 ```mermaid
 flowchart LR
     U["Navegador"] -->|"porta 5173 local<br/>porta 80 produção"| F["frontend<br/>React + nginx"]
-    F -->|"/api"| B["backend<br/>FastAPI + modelo e5"]
+    F -->|"/api"| B["backend<br/>FastAPI"]
     B -->|"textos, versões,<br/>usuários, auditoria"| M[("MongoDB 9.0.9<br/>banco aurora")]
     B <-->|"vetores"| M
+    B -->|"gerar vetores"| G["API do Gemini<br/>gemini-embedding-2"]
     B -.->|"só no motor llm"| L["LLM externo<br/>Gemini ou Claude"]
 ```
 
 | Se perder… | O que acontece | Como recuperar |
 |---|---|---|
-| Só os vetores | O chat com base responde `503`; nenhum dado se perde | [Reiniciar o backend](#reconstruir-os-vetores): ele refaz os que faltam |
+| Só os vetores | O chat passa a buscar só por palavras; nenhum dado se perde | [Reiniciar o backend](#reconstruir-os-vetores): ele refaz os que faltam |
+| O acesso ao Gemini | O chat busca só por palavras. Documentos novos falham e podem ser reprocessados. No motor `llm` com o Gemini, a resposta também falha (`503`) | Volta sozinho; veja [se o Gemini falhar](#se-o-gemini-falhar) |
 | O banco inteiro | Perdem-se documentos, versões, acessos, auditoria e dados das relatoras | Só com [backup](#10-backup-restauração-e-migração) |
 
 ### Vocabulário
@@ -57,7 +59,7 @@ flowchart LR
 |---|---|
 | **Documento** | Um arquivo da base (PDF, Word, TXT ou Markdown) com seus metadados |
 | **Trecho** (*chunk*) | Parte de um documento, a unidade que o chat cita |
-| **Vetor** (*embedding*) | Lista de 384 números que representa o significado de um texto. Textos parecidos têm vetores próximos |
+| **Vetor** (*embedding*) | Lista de 768 números que representa o significado de um texto. Textos parecidos têm vetores próximos |
 | **Rascunho** (`draft`) | Área de trabalho da equipe; o chat não a lê |
 | **Versão** (`v0.03`) | Cópia publicada e imutável da base |
 | **Versão ativa** | A versão que o chat usa agora |
@@ -72,7 +74,7 @@ flowchart LR
 |---|---|---|
 | MongoDB Community | `9.0.9` | imagem `mongo:9.0.9` nos dois composes |
 | Python | `3.12` | `src/backend/Dockerfile` |
-| Modelo de vetores | `intfloat/multilingual-e5-small`, revisão `614241f622f53c4eeff9890bdc4f31cfecc418b3` | `Dockerfile` e `local_e5.py` |
+| Modelo de vetores | `gemini-embedding-2`, 768 dimensões, pela API do Gemini | `embedding_model/gemini.py` |
 
 ### Ferramentas do Mongo (já vêm na imagem)
 
@@ -93,8 +95,7 @@ As versões exatas ficam em `src/backend/uv.lock`; os limites, em `pyproject.tom
 |---|---|---|
 | `pymongo` | 4.20.3 | Cliente assíncrono do Mongo, GridFS e vetores em formato binário |
 | `numpy` | 2.5.5 | Compara a pergunta com os vetores, em memória |
-| `fastembed` | 0.10.0 | Executa o modelo de vetores |
-| `onnxruntime` | 1.32.0 | Motor de inferência usado pelo `fastembed`, na CPU |
+| `google-genai` | 3.0.0 | Chama a API do Gemini, para os vetores e para o LLM |
 | `pypdf` | 7.4.0 | Extrai texto de PDF |
 | `python-docx` | 1.2.0 | Extrai texto de Word |
 | `snowballstemmer` | 3.1.1 | Reduz palavras ao radical na busca por palavras |
@@ -104,14 +105,16 @@ As versões exatas ficam em `src/backend/uv.lock`; os limites, em `pyproject.tom
 
 | Recurso | Necessário | Base da estimativa |
 |---|---|---|
-| Memória | **pelo menos 3 GB**, de preferência 4 GB | medido: ~1,2 GB no total, sendo ~0,9 a 1 GB do backend com o modelo; o resto é folga para o sistema e os picos |
-| Disco | **pelo menos 10 GB livres** | imagens locais: Mongo 1,57 GB, backend 1,89 GB, frontend 0,07 GB; mais dados e imagens antigas |
+| Memória | **1 GB**, de preferência 2 GB | medido: ~300 MB no total (Mongo ~200, backend ~90, frontend ~10); o resto é do sistema e folga |
+| Disco | **pelo menos 4 GB livres** | Mongo 1,57 GB, backend 0,53 GB, frontend 0,07 GB e dados iniciais 0,2 GB; mais folga para atualizações e backups |
+| Internet | saída para a API do Gemini | gera os vetores dos documentos e das perguntas |
 | Processador | com instruções **AVX** (em x86) | exigência do MongoDB desde a versão 5.0 |
 | Software | Docker com Compose v2 | testado com Docker 29.4.0 e Compose 5.1.3 |
 
-> **A EC2 atual não atende.** Medido em 26/12/2026: 913 MB de memória, sem swap, e
-> 584 MB de disco livre. **Não faça o deploy desta versão antes de aumentar a
-> máquina**, porque o site atual pode cair.
+> **Falta disco na EC2 atual.** Medido em 26/12/2026: 913 MB de memória, sem swap, e
+> 584 MB de disco livre. A memória deve bastar, mas isso ainda não foi medido lá; o disco
+> não comporta a imagem do Mongo. **Não faça o deploy antes de resolver o disco**: veja as
+> opções no [DEPLOY-EC2.md](./DEPLOY-EC2.md#tamanho-da-instância).
 
 ---
 
@@ -131,27 +134,33 @@ O `127.0.0.1` faz com que as portas locais só abram no próprio computador.
 sequenceDiagram
     participant M as mongo
     participant B as backend
+    participant G as API do Gemini
     participant F as frontend
     Note over M: Só com a pasta vazia:<br/>cria o usuário aurora_app
     M->>B: saudável (ping)
     B->>M: conecta e confere os índices
     B->>M: cria perfis e admin, se faltarem
-    B->>B: carrega o modelo e faz um vetor de teste
     alt banco sem nenhuma versão
         B->>M: importa 29 documentos
+        B->>G: gera os vetores
         B->>M: grava os vetores
         B->>M: publica a v0.03 como demonstração
     end
-    opt faltam vetores
-        B->>B: gera a partir dos trechos
+    opt faltam vetores ou o modelo mudou
+        B->>G: gera a partir dos trechos
         B->>M: grava os vetores
     end
     B->>M: retoma documentos em processamento
     B->>F: saudável
 ```
 
-Se o Mongo ou o modelo falharem, **o backend não sobe**. Isso é proposital:
-melhor não subir do que responder sem a base.
+| Situação na subida | O que acontece |
+|---|---|
+| Mongo fora do ar | O backend **não sobe** |
+| Falta a `GEMINI_API_KEY` | O backend **não sobe**, e o log diz o motivo |
+| Gemini fora do ar, banco vazio | O backend **não sobe**: não há como importar a base. O Docker tenta de novo só na produção |
+| Gemini fora do ar, vetores a gerar | Sobe e busca por palavras **até a próxima subida** |
+| Gemini fora do ar, vetores prontos | Sobe normalmente |
 
 ---
 
@@ -406,7 +415,7 @@ Cada escopo da base tem o seu grupo de vetores:
 | `_id` | `kb_v0_03:datasenado-2025-pnvcm#psicologica::0` |
 | `collection` | O grupo: `kb_v0_03` |
 | `record_id` | `<trecho>::<número da parte>` |
-| `vector` | 384 números em formato binário (`float32`), que ocupa menos espaço que uma lista |
+| `vector` | 768 números em formato binário (`float32`), que ocupa menos espaço que uma lista |
 | `metadata` | `chunk_id`, `document_id`, `doc_id`, `passage`, `content_hash`, `internal` |
 
 **`vector_collections`** tem um registro por grupo:
@@ -414,7 +423,7 @@ Cada escopo da base tem o seu grupo de vetores:
 | Campo | Conteúdo |
 |---|---|
 | `_id` | Nome do grupo |
-| `dimensions` | 384 |
+| `dimensions` | 768 |
 | `stamp` | Código que muda a cada gravação. É por ele que o backend sabe que precisa recarregar os vetores |
 
 O texto não é repetido aqui: fica em `chunks`.
@@ -427,7 +436,7 @@ próprio.
 
 ```mermaid
 flowchart LR
-    Q["Pergunta"] --> V["Modelo e5<br/>gera o vetor"]
+    Q["Pergunta"] --> V["API do Gemini<br/>gera o vetor"]
     V --> S{"O stamp mudou?"}
     S -->|"sim"| L["Lê os vetores do grupo<br/>em chunk_vectors"]
     S -->|"não"| K["Usa os que já estão<br/>em memória"]
@@ -439,14 +448,13 @@ flowchart LR
 A comparação é **exata**: a pergunta é comparada com todos os vetores do grupo. Ficam em
 memória os dois últimos grupos usados.
 
-| Vetores no grupo | Tempo por busca | Memória |
-|--:|--:|--:|
-| 165 (hoje) | ~1,4 ms, com a leitura do `stamp` | ~0,25 MB |
-| 10 mil | ~6 ms | 14 MB |
-| 100 mil | ~15 ms | 146 MB |
+| Etapa, por pergunta | Tempo |
+|---|--:|
+| Gerar o vetor da pergunta no Gemini | 0,5 a 0,8 s |
+| Comparar com os vetores guardados | poucos milissegundos |
 
-Medido em 26/12/2026 num computador local. As duas últimas linhas usam vetores
-simulados e contam só a comparação.
+A memória cresce com a base: cerca de 3 KB por vetor. Os 165 de hoje ocupam 0,5 MB;
+100 mil ocupariam uns 300 MB.
 
 ### Por que a comparação é feita no backend
 
@@ -465,16 +473,43 @@ atrás de uma porta (`VectorIndex`), então a troca não afeta o resto do códig
 
 | Característica | Valor |
 |---|---|
-| Modelo | `intfloat/multilingual-e5-small`, em ONNX, na CPU |
-| Dimensões | 384 |
-| Onde roda | **dentro do backend**: a mensagem não sai do servidor para gerar o vetor |
-| De onde vem | baixado ao construir a imagem (~490 MB); em execução, não acessa a internet |
-| Prefixos | `query: ` na pergunta e `passage: ` nos trechos, como o modelo foi treinado |
-| Threads | 2 (`AURORA_EMBEDDING_THREADS`) |
+| Modelo | `gemini-embedding-2`, do Google |
+| Dimensões | 768 |
+| Onde roda | nos servidores do Google: **o texto sai do nosso servidor** para gerar o vetor |
+| Chave | `GEMINI_API_KEY`, a mesma do LLM. É necessária mesmo se o LLM for o Claude |
+| Prefixos | `task: search result \| query: ` na pergunta e `title: none \| text: ` nos trechos |
+| Limite do plano gratuito | 100 textos por minuto. A base inteira (165) leva cerca de 2 minutos |
 
-> **Vetores de modelos diferentes não são comparáveis.** Trocar de modelo exige
-> revetorizar o rascunho e publicar uma versão nova. O backend recusa ativar versões
-> feitas com outro modelo.
+**Por que o Gemini, e não um modelo no servidor?** O modelo local exigia uma EC2 maior.
+O Gemini usa menos memória e acertou mais nas perguntas de teste:
+
+| | Modelo local (e5) | Gemini |
+|---|--:|--:|
+| Memória do backend | 823 MB | ~90 MB |
+| Imagem do backend | 1,89 GB | 531 MB |
+| Trecho certo entre os 5 primeiros | 88,5% | 93,6% |
+| Funciona sem internet | sim | não: passa a buscar por palavras |
+| O texto sai do servidor | não | **sim** |
+
+> **Atenção à privacidade.** No plano gratuito, o Google pode usar os textos para melhorar
+> produtos, e revisores podem lê-los. **Ative o faturamento da chave antes de receber
+> relatos reais.** Até lá, use só dados de teste.
+
+**Vetores de modelos diferentes não são comparáveis.** Por isso, ao mudar o modelo, o
+backend refaz sozinho, na subida, os vetores do rascunho e das versões guardadas. Os
+textos publicados não mudam.
+
+### Se o Gemini falhar
+
+A busca passa a usar só as palavras da pergunta (BM25), e o log avisa, sem mostrar o texto
+da usuária:
+
+```
+aurora.knowledge: sem vetores, busca só por palavras (…)
+```
+
+Ela acerta menos: 71,8% contra 93,6% nas mesmas perguntas. Quando o Gemini volta, a
+mensagem seguinte já usa os vetores.
 
 ---
 
@@ -490,7 +525,7 @@ flowchart TD
     D --> E["Divide em trechos"]
     E --> F{"O texto mudou?"}
     F -->|"não"| G["Reaproveita o vetor"]
-    F -->|"sim"| H["Gera o vetor no modelo e5"]
+    F -->|"sim"| H["Gera o vetor no Gemini"]
     G --> I["Vetores em kb_draft<br/>trechos em chunks<br/>(escopo draft)"]
     H --> I
     I --> J["documents: draft<br/>aguardando revisão"]
@@ -543,26 +578,24 @@ flowchart TD
     A["Mensagem"] --> B{"Triagem de risco<br/>e limite de escopo"}
     B -->|"caso especial"| X["Resposta definida<br/>em código"]
     B -->|"segue"| C["Lê a versão ativa<br/>em kb_state"]
-    C --> D["Busca por palavras<br/>BM25, em memória"]
-    C --> E["Busca por significado<br/>vetores, em memória"]
-    D --> F["Junta as duas listas (RRF)<br/>até 30 candidatos"]
-    E --> F
+    C --> E["Busca por significado<br/>vetores"]
+    E -->|"funcionou"| F["Até 30 candidatos"]
+    E -.->|"falhou"| D["Busca por palavras<br/>BM25"]
+    D --> F
     F --> G{"Algum trecho responde?"}
     G -->|"não"| N["Diz que não encontrou<br/>fonte confiável"]
     G -->|"sim"| R["Resposta com fontes"]
 ```
 
-As duas buscas se completam: o **BM25** acerta termos exatos, como "Lei 14.188"; os
-**vetores** acertam o sentido, mesmo com palavras diferentes. O **RRF** soma a posição de
-cada trecho nas duas listas.
+Os **vetores** acertam o sentido, mesmo com palavras diferentes. A busca por palavras é só
+a **reserva**: nos testes, juntar as duas piorou o resultado do Gemini, de 93,6% para 88,5%.
 
 | Parâmetro | Valor |
 |---|---|
 | Candidatos | 30 |
 | Trechos usados na resposta | até 5 |
-| BM25 | `k1` = 1,5 e `b` = 0,75, com radicais em português |
-| RRF | `k` = 60 |
-| Similaridade mínima só por vetores, no motor `base` | 0,86 |
+| BM25 (reserva) | `k1` = 1,5 e `b` = 0,75, com radicais em português |
+| Similaridade mínima, no motor `base` | 0,66 |
 
 Os trechos e os vetores da versão ativa ficam **em memória** no backend, que confere o ponteiro a cada
 mensagem e só recarrega quando a versão muda. Por isso, editar `chunks` à mão não muda as
@@ -577,13 +610,12 @@ respostas na hora.
 | Variável | Valor nos composes | Para que serve |
 |---|---|---|
 | `AURORA_MONGODB_URI` | montada no local; em `backend.env` na produção | Conexão com o Mongo. Liga também a busca vetorial e a gestão da base. **Contém senha** |
+| `GEMINI_API_KEY` | em `src/backend/.env` no local; em `backend.env` na produção | Gera os vetores. **Obrigatória com o Mongo ligado**. É segredo |
 | `AURORA_MONGODB_DATABASE` | `aurora` | Nome do banco |
 | `AURORA_KB_SOURCE` | `mongo` | De onde o chat lê a base. `snapshot` usa a cópia embutida no código, só com BM25 |
 | `AURORA_CHAT_ENGINE` | em `src/backend/.env` | `fixtures`, `base` (sem LLM) ou `llm` |
 | `AURORA_KB_SEED` | ligada | `0` impede a importação inicial |
 | `AURORA_BOOTSTRAP_ADMIN_PASSWORD` | vazia | Senha provisória do primeiro admin. Vazia = `admin` |
-| `AURORA_EMBEDDING_MODEL_DIR` | na imagem | Pasta do modelo |
-| `AURORA_EMBEDDING_THREADS` | `2` | Threads do modelo |
 
 ### Usuários do Mongo
 
@@ -598,6 +630,7 @@ São usuários **do banco**, diferentes dos usuários da aplicação (`users`).
 
 | O quê | Local | EC2 |
 |---|---|---|
+| Chave do Gemini e motor do chat | `src/backend/.env` (fora do git) | `/opt/aurora/backend.env` |
 | Senhas do Mongo | `.env` na raiz (fora do git) | `/opt/aurora/mongo.env` e `/opt/aurora/backend.env` |
 | Dados do Mongo, com os vetores | volume `aurora_aurora-mongo-data` | `/opt/aurora/data/mongo` |
 | Criação do `aurora_app` | `infra/mongo/init/01-create-app-user.js` | `/opt/aurora/mongo-init/` |
@@ -619,10 +652,12 @@ projeto, por exemplo `cd /mnt/c/Projetos/aurora`.
 
 Use só letras e números nas senhas, porque uma delas entra na URI de conexão.
 
-**3. Configure o motor do chat** em `src/backend/.env`. Para começar sem LLM nem chave:
+**3. Configure a chave e o motor do chat** em `src/backend/.env`. Crie a chave em
+<https://aistudio.google.com/apikey>. Para começar sem LLM:
 
 ```
 AURORA_CHAT_ENGINE=base
+GEMINI_API_KEY=<sua chave>
 ```
 
 As opções com Gemini ou Claude estão em [DEPLOY-EC2.md](./DEPLOY-EC2.md#motor-do-chat-e-llm-v12).
@@ -633,8 +668,9 @@ As opções com Gemini ou Claude estão em [DEPLOY-EC2.md](./DEPLOY-EC2.md#motor
 docker compose up -d --build
 ```
 
-A primeira construção baixa o modelo e as imagens, e depende da sua internet. Com as
-imagens prontas, a primeira subida levou **41 s** no teste local.
+A primeira construção baixa as imagens e depende da sua internet. Com elas prontas, a
+primeira subida levou **cerca de 2 minutos** no teste local, quase tudo espera pelo limite
+gratuito do Gemini. As seguintes levam segundos.
 
 **5. Confira:**
 
@@ -765,7 +801,8 @@ docker compose restart backend
 ```
 
 O reinício faz o backend reler a base. Se o backup for anterior a 26/12/2026, ele não tem
-vetores: o backend os gera nessa subida, em menos de um minuto para a base atual.
+vetores ou tem os do modelo antigo: o backend os refaz nessa subida, em cerca de 2 minutos
+para a base atual.
 
 ### Mudar de máquina
 
@@ -814,8 +851,8 @@ docker compose exec backend python scripts/rebuild_vector_index.py              
 docker compose exec backend python scripts/rebuild_vector_index.py --scope v0.03  # uma versão
 ```
 
-Cada grupo é apagado e refeito. Enquanto o da versão ativa é refeito, o chat pode
-falhar ou achar menos fontes: prefira um horário de pouco uso.
+Cada grupo é apagado e refeito, e isso gasta a cota do Gemini. Enquanto o da versão ativa
+é refeito, o chat pode achar menos fontes: prefira um horário de pouco uso.
 
 ### Trocar a senha do `aurora_app`
 
@@ -832,7 +869,7 @@ Mudar só o `.env` **não funciona**: ele só é lido pelo Mongo na criação do
 | O quê | Cuidado |
 |---|---|
 | MongoDB | Faça backup e leia as notas de versão: a volta para uma versão principal anterior pode não ser possível. Mude nos **dois** composes |
-| Modelo de vetores | Mude no `Dockerfile` e em `local_e5.py`, reconstrua o rascunho e publique uma versão nova |
+| Modelo de vetores | Mude em `embedding_model/gemini.py` e rode a avaliação (`src/backend/evals/v1_2/run_vector_eval.py`) para acertar a similaridade mínima. Na subida, os vetores são refeitos |
 
 ### Recomeçar do zero
 
@@ -857,7 +894,10 @@ Sem o `-v`, `docker compose down` mantém os dados.
 | Mongo não sobe, erro do WiredTiger | Dados numa pasta do Windows (`/mnt/c`) | Use o volume do Docker ou uma pasta Linux |
 | Mongo não sobe, `Illegal instruction` | Processador sem AVX | Use outra máquina ou tipo de instância |
 | Backend não sobe: `Mongo indisponível` | Contêiner do Mongo parado ou ainda subindo | `docker compose up -d` |
-| Chat responde `503` | Sem versão ativa, vetores ausentes ou **LLM fora do ar** | Veja `docker compose logs backend`. Sem vetores, [reinicie o backend](#reconstruir-os-vetores). Se for o LLM, tente de novo |
+| Backend não sobe: `GEMINI_API_KEY não definida` | Falta a chave em `src/backend/.env` (ou `backend.env`) | Passo 3 da [montagem](#8-montar-o-ambiente-do-zero) |
+| Log: `sem vetores, busca só por palavras` | Gemini fora do ar, cota esgotada, chave inválida ou vetores ainda não gerados | O motivo está entre parênteses no log. Se os vetores não foram gerados, [reinicie o backend](#reconstruir-os-vetores) |
+| Documento novo fica como falha | Pode ser o Gemini fora do ar; a tela mostra o motivo | Use **tentar de novo** |
+| Chat responde `503` | Sem versão ativa ou **LLM fora do ar** | Veja `docker compose logs backend`. Se for o LLM, tente de novo |
 | "Não encontrei uma fonte confiável" | A base não cobre o assunto | Não é erro: envie um documento sobre o tema e publique |
 | Documento novo não aparece no chat | Está no rascunho | Aprove todos os documentos e publique |
 | `409` ao publicar | Há documentos sem processar ou aprovar | A tela lista quais |
@@ -873,8 +913,11 @@ Hoje o log não diz o motivo exato quando o `503` vem do LLM.
 - O backend usa o `aurora_app`, sem poder sobre outros bancos.
 - Senhas com hash **scrypt** e sal por usuário; dados das relatoras cifrados com
   **AES-GCM**.
-- A mensagem da usuária não é gravada na busca. No motor `llm`, porém, ela **é enviada ao
-  provedor externo**.
+- A mensagem da usuária não é gravada na busca, mas **é enviada ao Google** para gerar o
+  vetor, em qualquer motor que use a base do Mongo. No motor `llm`, vai também ao provedor
+  do LLM. Mensagens que a triagem ou o limite de escopo já resolvem não chegam à busca.
+- **Ative o faturamento da chave do Gemini** antes de receber relatos reais: no plano
+  gratuito, o Google pode usar os textos.
 - Troque a senha `admin` logo após a primeira subida.
 
 **Limitações atuais:**
@@ -899,8 +942,8 @@ Caminhos a partir de `src/backend/src/aurora_backend/`, salvo indicação.
 | Extração e divisão em trechos | `contexts/knowledge_admin/services/extraction/` |
 | Geração dos vetores | `contexts/knowledge_admin/services/processing/service.py` |
 | Publicação, importação e reconstrução | `contexts/knowledge_admin/services/versions/` |
-| Modelo e5 | `contexts/conversation/services/embedding_model/local_e5.py` |
-| Busca híbrida | `contexts/conversation/services/knowledge_base/` |
+| Vetores pelo Gemini | `contexts/conversation/services/embedding_model/gemini.py` |
+| Busca por vetores e por palavras | `contexts/conversation/services/knowledge_base/` |
 | Usuários e auditoria | `contexts/access/services/` |
 | Dados das relatoras | `contexts/accounts/services/accounts/` |
 | Backup e restauração | `infra/mongo/` (raiz do projeto) |

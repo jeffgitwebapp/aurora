@@ -7,7 +7,6 @@ dependencies = [
     "anthropic>=2.6.0",
     "cryptography>=50.0.2",
     "fastapi",
-    "fastembed>=0.10,<0.11",
     "google-genai>=3.0.0,<4",
     "numpy>=2,<3",
     "pymongo>=4.20,<5",
@@ -37,7 +36,7 @@ packages = ["src/aurora_backend"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 markers = [
-    "integration: usa serviços reais (Mongo, modelo); pulado sem as variáveis AURORA_TEST_*",
+    "integration: usa serviços reais (Mongo); pulado sem AURORA_TEST_MONGODB_URI",
 ]
 
 [tool.ruff]

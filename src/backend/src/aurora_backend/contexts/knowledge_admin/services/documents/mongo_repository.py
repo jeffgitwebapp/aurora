@@ -105,6 +105,20 @@ class MongoDocumentRepository:
         versions = [_version(found) async for found in self._versions.find()]
         return tuple(sorted(versions, key=lambda v: parse_version(v.id), reverse=True))
 
+    async def set_version_embedding(
+        self, version_id: str, *, model: str, revision: str, dimensions: int
+    ) -> None:
+        await self._versions.update_one(
+            {"_id": version_id},
+            {
+                "$set": {
+                    "embedding_model": model,
+                    "embedding_revision": revision,
+                    "embedding_dimensions": dimensions,
+                }
+            },
+        )
+
     async def delete_version(self, version_id: str) -> None:
         await self._versions.delete_one({"_id": version_id})
         await self.delete_chunks(version_id)

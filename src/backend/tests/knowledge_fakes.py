@@ -26,6 +26,8 @@ class FakeEmbedding:
         self.fail = False
 
     async def embed_query(self, text: str) -> Vector:
+        if self.fail:
+            raise EmbeddingModelUnavailableError("fora do ar")
         return self._vector(text)
 
     async def embed_passages(self, texts: tuple[str, ...]) -> tuple[Vector, ...]:

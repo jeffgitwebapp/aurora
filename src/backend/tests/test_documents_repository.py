@@ -8,6 +8,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -198,7 +199,7 @@ def make_version(version_id: str, document_ids: tuple[str, ...] = ("d1",)) -> Kb
         parent=None,
         document_ids=document_ids,
         chunk_count=2,
-        embedding_model="intfloat/multilingual-e5-small",
+        embedding_model="gemini-embedding-2",
         embedding_revision="614241f6",
         embedding_dimensions=384,
         vector_collection=vector_collection_for(version_id),
@@ -351,6 +352,23 @@ def test_versions_are_immutable_ordered_and_the_pointer_switches(scenario: Any) 
     assert ordered == ["v0.10", "v0.03"]
     assert v003 == make_version("v0.03") and v003.demo
     assert removed is None and orphan_chunks == ()
+
+
+def test_new_vectors_change_only_the_model_of_the_version(scenario: Any) -> None:
+    async def body(storage: Storage) -> Any:
+        repository, _ = storage
+        await repository.insert_version(make_version("v0.03"))
+        await repository.set_version_embedding(
+            "v0.03", model="outro", revision="r2", dimensions=768
+        )
+        return await repository.get_version("v0.03")
+
+    assert scenario(body) == replace(
+        make_version("v0.03"),
+        embedding_model="outro",
+        embedding_revision="r2",
+        embedding_dimensions=768,
+    )
 
 
 def test_original_files_round_trip(scenario: Any) -> None:

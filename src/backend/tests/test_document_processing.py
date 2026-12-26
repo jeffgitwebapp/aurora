@@ -1,7 +1,6 @@
 """Gestão da base (G3/T3): extração e vetores em segundo plano, com reaproveitamento.
 
-Em memória com um modelo falso; com AURORA_TEST_MONGODB_URI e
-AURORA_TEST_EMBEDDING_MODEL_DIR, também com o e5 e o Mongo reais.
+Em memória com um modelo falso; com AURORA_TEST_MONGODB_URI, também com o Mongo real.
 """
 
 import asyncio
@@ -44,7 +43,6 @@ from knowledge_fakes import FakeEmbedding, extract_here
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 BASE = Path(__file__).resolve().parents[3] / "docs" / "aurora-base-rag" / "v0.03"
 MONGODB_URI = os.environ.get("AURORA_TEST_MONGODB_URI", "")
-MODEL_DIR = os.environ.get("AURORA_TEST_EMBEDDING_MODEL_DIR", "")
 METADATA = DocumentMetadata(
     title="Guia de atendimento",
     document_type=DocumentType.OFFICIAL_GUIDE,
@@ -394,15 +392,8 @@ def test_queue_resumes_pending_documents_and_survives_errors() -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(
-    not (MONGODB_URI and MODEL_DIR),
-    reason="AURORA_TEST_MONGODB_URI e AURORA_TEST_EMBEDDING_MODEL_DIR não definidas",
-)
-def test_real_model_and_mongo_with_the_child_process_extraction() -> None:
-    from aurora_backend.contexts.conversation.services.embedding_model.factory import (
-        EmbeddingSettings,
-        create_embedding_model,
-    )
+@pytest.mark.skipif(not MONGODB_URI, reason="AURORA_TEST_MONGODB_URI não definida")
+def test_vectors_in_mongo_with_the_child_process_extraction() -> None:
     from aurora_backend.shared.persistence.vector_index.mongo import MongoVectorIndex
 
     database = f"aurora_test_{uuid.uuid4().hex[:12]}"
@@ -411,7 +402,7 @@ def test_real_model_and_mongo_with_the_child_process_extraction() -> None:
     async def body() -> Any:
         client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(MONGODB_URI)
         index = MongoVectorIndex(client[database])
-        model = create_embedding_model(EmbeddingSettings(Path(MODEL_DIR)))
+        model = FakeEmbedding()
         repository, files = InMemoryDocumentRepository(), InMemoryDocumentFiles()
         processor = DocumentProcessor(repository, files, model, index, collection=collection)
         harness = Harness()
@@ -422,15 +413,13 @@ def test_real_model_and_mongo_with_the_child_process_extraction() -> None:
             again = await processor.process(
                 (await harness.replace_file(document, THREE_SECTIONS)).id
             )
-            query = await model.embed_query("qual o número da central de atendimento à mulher?")
-            matches = await index.query(collection, query, 1)
-            return first, again, matches
+            return first, again, await index.count(collection)
         finally:
             await client.drop_database(database)
             await client.close()
 
-    first, again, (best,) = run(body)
+    first, again, stored = run(body)
 
     assert (first.state, first.embedded) == (DocumentState.DRAFT, 3)
     assert (again.embedded, again.reused) == (0, 3)
-    assert best.metadata["chunk_id"] == "guia-atendimento#onde-buscar-ajuda"
+    assert stored == 3

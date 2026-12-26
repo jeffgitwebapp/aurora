@@ -1,58 +1,29 @@
 """Cria o modelo de embeddings a partir do ambiente.
 
-AURORA_EMBEDDING_MODEL_DIR = pasta com os arquivos do modelo
-                             (padrão: /app/models/multilingual-e5-small, posta no build)
-AURORA_EMBEDDING_THREADS   = threads da inferência ONNX (padrão: 2), sem disputar a CPU
+GEMINI_API_KEY = chave da API do Gemini, a mesma do LLM. Continua necessária para os
+vetores mesmo que o LLM do chat seja outro (AURORA_LLM_PROVIDER=claude).
 """
 
 import os
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Mapping
 
-from aurora_backend.contexts.conversation.services.embedding_model.local_e5 import (
-    MODEL_FILES,
-    Encoder,
-    LocalE5EmbeddingModel,
-    load_fastembed_encoder,
-)
-
-DEFAULT_MODEL_DIR = Path("/app/models/multilingual-e5-small")
-DEFAULT_THREADS = 2
+from aurora_backend.contexts.conversation.services.embedding_model.port import EmbeddingModel
 
 
 class EmbeddingModelConfigurationError(ValueError):
-    """Pasta do modelo incompleta ou configuração inválida; o app não deve subir assim."""
+    """Credencial ausente; o app não deve subir assim."""
 
 
-@dataclass(frozen=True)
-class EmbeddingSettings:
-    model_dir: Path
-    threads: int = DEFAULT_THREADS
-
-    @classmethod
-    def from_env(cls, env: Mapping[str, str] = os.environ) -> "EmbeddingSettings":
-        model_dir = env.get("AURORA_EMBEDDING_MODEL_DIR", "").strip() or str(DEFAULT_MODEL_DIR)
-        raw_threads = env.get("AURORA_EMBEDDING_THREADS", "").strip() or str(DEFAULT_THREADS)
-        try:
-            threads = int(raw_threads)
-        except ValueError as exc:
-            raise EmbeddingModelConfigurationError(
-                f"AURORA_EMBEDDING_THREADS inválido: {raw_threads!r}"
-            ) from exc
-        if threads < 1:
-            raise EmbeddingModelConfigurationError("AURORA_EMBEDDING_THREADS deve ser ≥ 1")
-        return cls(model_dir=Path(model_dir), threads=threads)
-
-
-def create_embedding_model(
-    settings: EmbeddingSettings,
-    load_encoder: Callable[[Path, int], Encoder] = load_fastembed_encoder,
-) -> LocalE5EmbeddingModel:
-    missing = [name for name in MODEL_FILES if not (settings.model_dir / name).is_file()]
-    if missing:
+def create_embedding_model(env: Mapping[str, str] = os.environ) -> EmbeddingModel:
+    api_key = env.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
         raise EmbeddingModelConfigurationError(
-            f"modelo de embeddings incompleto em {settings.model_dir}: faltam {missing}. "
-            "Rode scripts/download_embedding_model.py"
+            "GEMINI_API_KEY não definida: os vetores da base são gerados pela API do Gemini"
         )
-    return LocalE5EmbeddingModel(load_encoder(settings.model_dir, settings.threads))
+    from google import genai
+
+    from aurora_backend.contexts.conversation.services.embedding_model.gemini import (
+        GeminiEmbeddingModel,
+    )
+
+    return GeminiEmbeddingModel(genai.Client(api_key=api_key))
