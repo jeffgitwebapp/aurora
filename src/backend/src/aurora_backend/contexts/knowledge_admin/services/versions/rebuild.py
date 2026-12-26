@@ -4,8 +4,8 @@ Os vetores são derivados: se faltarem, os trechos de cada versão e do rascunho
 para refazê-los. Isto recria cada coleção do zero, com o modelo atual, e registra na
 versão o modelo usado; os trechos publicados não mudam.
 
-`rebuild_missing_vectors` roda na subida e refaz só o que precisa: coleções ausentes,
-incompletas ou feitas com outro modelo (troca de provedor).
+Só roda pelo script, a pedido da equipe (GU-12): a subida do backend apenas avisa o que
+falta (`stale_scopes`), sem chamar o modelo nem gastar a cota dele.
 """
 
 import logging
@@ -66,7 +66,7 @@ async def rebuild_vector_index(
             )
         except EmbeddingModelUnavailableError:
             # Pela metade, a busca por vetores esconderia trechos: sem coleção, o chat usa
-            # as palavras e a próxima subida refaz.
+            # as palavras até o script rodar de novo.
             await index.delete_collection(collection)
             raise
         if scope != DRAFT_SCOPE:
@@ -123,12 +123,12 @@ async def _embed_scope(
     return len(pending)
 
 
-async def rebuild_missing_vectors(
+async def stale_scopes(
     repository: DocumentRepository, index: VectorIndex, model: EmbeddingModel
-) -> list[RebuildResult]:
-    """Refaz as coleções ausentes, incompletas ou feitas com outro modelo.
+) -> set[str]:
+    """Rascunho e versões com vetores ausentes, incompletos ou feitos com outro modelo.
 
-    Com o modelo fora do ar, levanta EmbeddingModelUnavailableError sem mexer em nada.
+    Só lê o banco: não chama o modelo.
     """
     existing = set(await index.list_collections())
     versions = await repository.list_versions()
@@ -151,9 +151,4 @@ async def rebuild_missing_vectors(
         stored_vectors = await index.count(collection) if collection in existing else 0
         if stored_vectors < expected:
             stale.add(scope)
-    if not stale:
-        return []
-    # Prova rápida: uma pergunta desiste em segundos; os trechos esperariam minutos.
-    await model.embed_query("aquecimento")
-    LOGGER.info("aurora.rebuild: gerando vetores de %s", ", ".join(sorted(stale)))
-    return await rebuild_vector_index(repository, index, model, scopes=stale)
+    return stale

@@ -36,25 +36,6 @@ class KnowledgeIngestionError(ValueError):
     """A base não está no formato esperado; nada é ingerido pela metade."""
 
 
-def build_latest_sources(root: Path) -> dict[str, Any]:
-    return build_sources(latest_base_dir(root))
-
-
-def build_sources(base_dir: Path) -> dict[str, Any]:
-    """Os Markdown originais da base, para a importação inicial no Mongo (G3/T7).
-
-    A pasta `docs/` não entra na imagem do backend; este pacote vai junto do snapshot.
-    """
-    files = [
-        {
-            "path": relative.as_posix(),
-            "text": path.read_text(encoding="utf-8").replace("\r\n", "\n"),
-        }
-        for path, relative in _base_files(base_dir)
-    ]
-    return {"kb_version": base_dir.name, "source_hash": source_hash(base_dir), "files": files}
-
-
 def _base_files(base_dir: Path) -> list[tuple[Path, Path]]:
     found = []
     for path in sorted(base_dir.rglob("*.md"), key=lambda item: item.as_posix()):

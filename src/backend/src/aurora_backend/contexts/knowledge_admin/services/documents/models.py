@@ -154,7 +154,7 @@ class KbVersion:
     source_hash: str
     published_by: str | None
     published_at: datetime
-    demo: bool = False  # versão importada com documentos ainda não aprovados (GD-04)
+    demo: bool = False  # só nas importadas antes da GU-12, sem revisão da equipe
 
 
 @dataclass(frozen=True)

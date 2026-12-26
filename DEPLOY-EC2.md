@@ -336,15 +336,13 @@ com uma mensagem e a versão que está no ar continua rodando.
 
 **Primeira subida (pastas de dados vazias).** O Mongo cria o usuário
 `aurora_app`; o backend cria os perfis e o admin `jjs@cesar.school` com a senha
-padrão `admin` e troca obrigatória, importa a base do código como versão `v0.03`
-(29 documentos, 81 trechos) e gera os vetores pela API do Gemini. No teste local
-levou 1 min 53 s, quase tudo espera pelo limite gratuito; dê até 5 minutos na EC2. O log mostra:
+padrão `admin` e troca obrigatória. **O deploy não cadastra documentos nem gera
+vetores:** a subida leva segundos e o log mostra:
 
 ```bash
 cd /opt/aurora
-sudo docker compose -f docker-compose.prod.yml logs backend | grep -E "aurora\.(seed|knowledge|versions)"
-# aurora.seed: base v0.03 importada (29 documentos, 81 trechos) e ativa como demonstração
-# aurora.knowledge: chat na versão ativa v0.03 (Mongo)
+sudo docker compose -f docker-compose.prod.yml logs backend | grep "aurora\.knowledge"
+# aurora.knowledge: nenhuma versão publicada; o chat responde sem fontes
 ```
 
 **Logo depois do deploy, troque a senha do admin:** abra
@@ -354,7 +352,15 @@ como administradora (o site está em HTTP e público). Para evitar essa janela,
 defina `AURORA_BOOTSTRAP_ADMIN_PASSWORD=<senha provisória>` no `backend.env`
 **antes** da primeira subida; ela também precisa ser trocada no primeiro acesso.
 
-Nas subidas seguintes nada é reimportado: o que a equipe publicou continua em
+**Cadastre os documentos pela tela.** Até a primeira publicação, o chat responde que
+não encontrou uma fonte confiável; a triagem de risco funciona normalmente. O passo a
+passo está em
+[Cadastrar os documentos](./BASE-VETORIAL.md#cadastrar-os-documentos). Os vetores são
+gerados no envio, e o plano gratuito do Gemini aceita **1.000 textos por dia por
+projeto**, somando os testes feitos em outras máquinas com a mesma chave. A base curada
+inteira gasta 165.
+
+Nas subidas seguintes, o que a equipe cadastrou continua em
 `/opt/aurora/data`. Trocar as senhas depois exige `db.changeUserPassword` no
 Mongo e a atualização dos dois arquivos; apagar `/opt/aurora/data/mongo` apaga
 documentos, versões, acessos e auditoria.
@@ -391,11 +397,12 @@ sudo docker compose -f docker-compose.prod.yml restart backend
 Copie os backups para fora da EC2 (por `scp`) e guarde-os com o mesmo cuidado
 das senhas.
 
-**Recriar os vetores.** O backend gera na subida os que faltarem ou forem de outro
-modelo. Para refazer todos (gasta a cota do Gemini):
+**Recriar os vetores.** O backend só avisa no log quando faltam vetores ou são de outro
+modelo. Para gerar o que falta (gasta a cota do Gemini; sem `--missing`, refaz todos):
 
 ```bash
-sudo docker compose -f docker-compose.prod.yml exec backend python scripts/rebuild_vector_index.py
+sudo docker compose -f docker-compose.prod.yml exec backend python scripts/rebuild_vector_index.py --missing
+sudo docker compose -f docker-compose.prod.yml restart backend
 ```
 
 **Memória.** No teste local do Compose de produção (G6/T3), depois de algumas

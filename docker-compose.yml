@@ -59,9 +59,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      # Normalmente sobe em segundos. Na primeira subida, ou ao trocar o modelo, gera os
-      # vetores da base: no plano gratuito do Gemini (100 textos por minuto), ~2 minutos.
-      start_period: 300s
+      # Sobe em segundos: a subida não cadastra documentos nem gera vetores.
+      start_period: 60s
 
   frontend:
     build:

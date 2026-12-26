@@ -29,7 +29,10 @@ from aurora_backend.contexts.conversation.services.knowledge_base.repository imp
 from aurora_backend.contexts.conversation.services.knowledge_base.service import (
     KnowledgeBaseService,
 )
-from aurora_backend.contexts.conversation.services.knowledge_base.source import SnapshotSource
+from aurora_backend.contexts.conversation.services.knowledge_base.source import (
+    NoPublishedBaseError,
+    SnapshotSource,
+)
 from aurora_backend.contexts.conversation.services.language_model.port import (
     LanguageModelResult,
 )
@@ -121,15 +124,17 @@ def test_snapshot_source_is_the_previous_behaviour() -> None:
     assert (passage.summary, passage.notes) == (chunk.plain_summary, chunk.scope_notes)
 
 
-def test_without_an_active_version_the_chat_is_unavailable(scenario: Any) -> None:
+def test_without_a_published_version_the_chat_has_no_source(scenario: Any) -> None:
     async def body(storage: Any) -> None:
         repository, _ = storage
         source = PublishedVersionSource(repository)
-        with pytest.raises(KnowledgeUnavailableError, match=NO_ACTIVE_VERSION):
+        with pytest.raises(NoPublishedBaseError, match=NO_ACTIVE_VERSION):
             await source.current()
         await publish(repository, "v0.01", V1)
-        with pytest.raises(KnowledgeUnavailableError, match=NO_ACTIVE_VERSION):
+        with pytest.raises(NoPublishedBaseError, match=NO_ACTIVE_VERSION):
             await source.current()
+        result = await KnowledgeBaseService(source).retrieve(QUESTION)
+        assert result.status is KnowledgeStatus.NO_SOURCE and not result.passages
 
     scenario(body)
 

@@ -134,33 +134,27 @@ O `127.0.0.1` faz com que as portas locais só abram no próprio computador.
 sequenceDiagram
     participant M as mongo
     participant B as backend
-    participant G as API do Gemini
     participant F as frontend
     Note over M: Só com a pasta vazia:<br/>cria o usuário aurora_app
     M->>B: saudável (ping)
     B->>M: conecta e confere os índices
     B->>M: cria perfis e admin, se faltarem
-    alt banco sem nenhuma versão
-        B->>M: importa 29 documentos
-        B->>G: gera os vetores
-        B->>M: grava os vetores
-        B->>M: publica a v0.03 como demonstração
-    end
-    opt faltam vetores ou o modelo mudou
-        B->>G: gera a partir dos trechos
-        B->>M: grava os vetores
-    end
+    B->>M: confere se faltam vetores e avisa no log
     B->>M: retoma documentos em processamento
     B->>F: saudável
 ```
+
+**A subida não cadastra documentos nem gera vetores que faltam.** Os documentos entram
+[pela tela da equipe](#cadastrar-os-documentos). A única exceção é um envio interrompido
+por um reinício: ele é retomado e usa o Gemini.
 
 | Situação na subida | O que acontece |
 |---|---|
 | Mongo fora do ar | O backend **não sobe** |
 | Falta a `GEMINI_API_KEY` | O backend **não sobe**, e o log diz o motivo |
-| Gemini fora do ar, banco vazio | O backend **não sobe**: não há como importar a base. O Docker tenta de novo só na produção |
-| Gemini fora do ar, vetores a gerar | Sobe e busca por palavras **até a próxima subida** |
-| Gemini fora do ar, vetores prontos | Sobe normalmente |
+| Gemini fora do ar | Sobe normalmente |
+| Nenhuma versão publicada | Sobe, e o chat responde que não encontrou uma fonte confiável |
+| Faltam vetores, ou são de outro modelo | Sobe, avisa no log e busca só por palavras até alguém [reconstruir os vetores](#reconstruir-os-vetores) |
 
 ---
 
@@ -279,7 +273,7 @@ As datas são gravadas em **UTC**: 18:35 no banco é 15:35 em Brasília.
 | `review_status` | `pending`, `approved` ou `changes_requested` |
 | `review_note`, `reviewed_by`, `reviewed_at` | Dados da revisão |
 | `revision` | Controla edição simultânea: aprovar uma revisão antiga é recusado |
-| `created_by`, `created_at`, `updated_by`, `updated_at` | Autoria. `created_by` vazio = veio da importação inicial |
+| `created_by`, `created_at`, `updated_by`, `updated_at` | Autoria. `created_by` vazio = veio da importação automática, que existiu até 26/12/2026 |
 
 Valores de `type`: `legislacao`, `jurisprudencia`, `guia-oficial`,
 `guia-sociedade-civil`, `dados`, `literatura-cientifica`,
@@ -332,7 +326,7 @@ rascunho e 81 da `v0.03`. É isso que deixa a equipe editar sem afetar o chat.
 | `vector_collection` | Grupo de vetores da versão, como `kb_v0_03` |
 | `source_hash` | Impressão digital do conteúdo |
 | `published_by`, `published_at` | Autoria |
-| `demo` | `true` = importada sem revisão da equipe |
+| `demo` | `true` = importada automaticamente, sem revisão da equipe (só em bancos criados até 26/12/2026) |
 
 `kb_state` tem **um só registro**, `_id: "active"`, com `version_id`, `activated_by` e
 `activated_at`. Trocar a base do chat é trocar esse registro. Como é uma escrita só,
@@ -478,7 +472,7 @@ atrás de uma porta (`VectorIndex`), então a troca não afeta o resto do códig
 | Onde roda | nos servidores do Google: **o texto sai do nosso servidor** para gerar o vetor |
 | Chave | `GEMINI_API_KEY`, a mesma do LLM. É necessária mesmo se o LLM for o Claude |
 | Prefixos | `task: search result \| query: ` na pergunta e `title: none \| text: ` nos trechos |
-| Limite do plano gratuito | 100 textos por minuto. A base inteira (165) leva cerca de 2 minutos |
+| Limite do plano gratuito | 100 textos por minuto e **1.000 por dia**, somando tudo o que usa o mesmo projeto do Google, inclusive outro computador. A base curada inteira gasta 165. A cota diária se renova por volta das 5h de Brasília |
 
 **Por que o Gemini, e não um modelo no servidor?** O modelo local exigia uma EC2 maior.
 O Gemini usa menos memória e acertou mais nas perguntas de teste:
@@ -495,9 +489,9 @@ O Gemini usa menos memória e acertou mais nas perguntas de teste:
 > produtos, e revisores podem lê-los. **Ative o faturamento da chave antes de receber
 > relatos reais.** Até lá, use só dados de teste.
 
-**Vetores de modelos diferentes não são comparáveis.** Por isso, ao mudar o modelo, o
-backend refaz sozinho, na subida, os vetores do rascunho e das versões guardadas. Os
-textos publicados não mudam.
+**Vetores de modelos diferentes não são comparáveis.** Por isso, ao mudar o modelo, é
+preciso [reconstruir os vetores](#reconstruir-os-vetores). Até lá, a busca é só por
+palavras. Os textos publicados não mudam.
 
 ### Se o Gemini falhar
 
@@ -614,7 +608,6 @@ respostas na hora.
 | `AURORA_MONGODB_DATABASE` | `aurora` | Nome do banco |
 | `AURORA_KB_SOURCE` | `mongo` | De onde o chat lê a base. `snapshot` usa a cópia embutida no código, só com BM25 |
 | `AURORA_CHAT_ENGINE` | em `src/backend/.env` | `fixtures`, `base` (sem LLM) ou `llm` |
-| `AURORA_KB_SEED` | ligada | `0` impede a importação inicial |
 | `AURORA_BOOTSTRAP_ADMIN_PASSWORD` | vazia | Senha provisória do primeiro admin. Vazia = `admin` |
 
 ### Usuários do Mongo
@@ -669,8 +662,7 @@ docker compose up -d --build
 ```
 
 A primeira construção baixa as imagens e depende da sua internet. Com elas prontas, a
-primeira subida levou **cerca de 2 minutos** no teste local, quase tudo espera pelo limite
-gratuito do Gemini. As seguintes levam segundos.
+subida leva segundos.
 
 **5. Confira:**
 
@@ -684,24 +676,39 @@ Na primeira subida devem aparecer estas linhas, entre outras:
 ```
 aurora.mongo: banco aurora conectado, índices conferidos
 aurora.access: admin inicial jjs@cesar.school criado como pendente; troca de senha obrigatória
-aurora.seed: base v0.03 importada (29 documentos, 81 trechos) e ativa como demonstração
-aurora.knowledge: chat na versão ativa v0.03 (Mongo)
+aurora.knowledge: nenhuma versão publicada; o chat responde sem fontes
 ```
 
 **6. Troque a senha do admin** em <http://127.0.0.1:5173/admin/entrar>: usuário
 `jjs@cesar.school`, senha `admin`.
 
-### Números esperados numa instalação nova
+### Cadastrar os documentos
 
-| Item | Quantidade |
-|---|--:|
-| `documents` e `document_files.files` | 29 |
-| `chunks` | 162 (81 + 81) |
-| `kb_versions` | 1 (`v0.03`) |
-| `profiles` | 4 |
-| `users` | 1 |
-| `chunk_vectors` | 330 (165 + 165) |
-| `vector_collections` | 2 (`kb_draft` e `kb_v0_03`) |
+Uma instalação nova começa **sem documentos**. Até a primeira publicação, o chat responde
+que não encontrou uma fonte confiável; a triagem de risco funciona normalmente.
+
+1. Entre em `/admin` e abra **Documentos → Enviar documento**. Os arquivos da base curada
+   estão em `docs/aurora-base-rag/v0.03`; neles, o identificador precisa ser igual ao `id`
+   do cabeçalho do arquivo.
+2. Espere o documento ser processado. É aqui que os vetores são gerados e a cota do Gemini
+   é gasta. Se falhar, a tela mostra o motivo.
+3. Revise e **aprove** cada documento.
+4. **Publique** a versão. Todos os documentos do rascunho precisam estar aprovados. A
+   publicação copia os vetores e não gasta cota.
+
+A primeira versão publicada é a `v0.01`.
+
+### Números esperados
+
+| Item | Instalação nova | Com a base curada publicada |
+|---|--:|--:|
+| `documents` e `document_files.files` | 0 | 29 |
+| `chunks` | 0 | 162 (81 + 81) |
+| `kb_versions` | 0 | 1 |
+| `profiles` | 4 | 4 |
+| `users` | 1 | 1 |
+| `chunk_vectors` | 0 | 330 (165 + 165) |
+| `vector_collections` | 0 | 2 (`kb_draft` e `kb_v0_01`) |
 
 Para produção, siga o [DEPLOY-EC2.md](./DEPLOY-EC2.md#mongo-g6).
 
@@ -801,8 +808,8 @@ docker compose restart backend
 ```
 
 O reinício faz o backend reler a base. Se o backup for anterior a 26/12/2026, ele não tem
-vetores ou tem os do modelo antigo: o backend os refaz nessa subida, em cerca de 2 minutos
-para a base atual.
+vetores ou tem os do modelo antigo: [reconstrua os vetores](#reconstruir-os-vetores)
+depois.
 
 ### Mudar de máquina
 
@@ -837,14 +844,17 @@ scripts de `infra/mongo/` não são copiados para lá pelo deploy.
 
 ### Reconstruir os vetores
 
-**Faltam vetores?** Basta reiniciar o backend. A cada subida ele confere os grupos e gera o
-que falta:
+O backend nunca refaz vetores sozinho: na subida, só avisa no log quando faltam. **O script
+gasta a cota do Gemini**, um texto por vetor.
+
+**Só o que falta** ou foi feito com outro modelo:
 
 ```bash
+docker compose exec backend python scripts/rebuild_vector_index.py --missing
 docker compose restart backend
 ```
 
-**Quer refazer todos,** mesmo os que existem? Use o script:
+**Todos,** mesmo os que existem:
 
 ```bash
 docker compose exec backend python scripts/rebuild_vector_index.py                # tudo
@@ -869,7 +879,7 @@ Mudar só o `.env` **não funciona**: ele só é lido pelo Mongo na criação do
 | O quê | Cuidado |
 |---|---|
 | MongoDB | Faça backup e leia as notas de versão: a volta para uma versão principal anterior pode não ser possível. Mude nos **dois** composes |
-| Modelo de vetores | Mude em `embedding_model/gemini.py` e rode a avaliação (`src/backend/evals/v1_2/run_vector_eval.py`) para acertar a similaridade mínima. Na subida, os vetores são refeitos |
+| Modelo de vetores | Mude em `embedding_model/gemini.py` e rode a avaliação (`src/backend/evals/v1_2/run_vector_eval.py`) para acertar a similaridade mínima. Depois do deploy, rode a [reconstrução](#reconstruir-os-vetores) com `--missing` |
 
 ### Recomeçar do zero
 
@@ -895,10 +905,11 @@ Sem o `-v`, `docker compose down` mantém os dados.
 | Mongo não sobe, `Illegal instruction` | Processador sem AVX | Use outra máquina ou tipo de instância |
 | Backend não sobe: `Mongo indisponível` | Contêiner do Mongo parado ou ainda subindo | `docker compose up -d` |
 | Backend não sobe: `GEMINI_API_KEY não definida` | Falta a chave em `src/backend/.env` (ou `backend.env`) | Passo 3 da [montagem](#8-montar-o-ambiente-do-zero) |
-| Log: `sem vetores, busca só por palavras` | Gemini fora do ar, cota esgotada, chave inválida ou vetores ainda não gerados | O motivo está entre parênteses no log. Se os vetores não foram gerados, [reinicie o backend](#reconstruir-os-vetores) |
-| Documento novo fica como falha | Pode ser o Gemini fora do ar; a tela mostra o motivo | Use **tentar de novo** |
-| Chat responde `503` | Sem versão ativa ou **LLM fora do ar** | Veja `docker compose logs backend`. Se for o LLM, tente de novo |
-| "Não encontrei uma fonte confiável" | A base não cobre o assunto | Não é erro: envie um documento sobre o tema e publique |
+| Log: `sem vetores, busca só por palavras` | Gemini fora do ar, cota esgotada, chave inválida ou vetores ainda não gerados | O motivo está entre parênteses no log. Se os vetores não foram gerados, [reconstrua](#reconstruir-os-vetores) |
+| Log: `faltam vetores de …` | Backup sem vetores ou troca de modelo | [Reconstrua os vetores](#reconstruir-os-vetores) com `--missing` |
+| Documento novo fica como falha | A tela mostra o motivo; o log detalha (`cota diária esgotada`, `HTTP 403`…) | Corrija a causa e use **tentar de novo**. A cota diária se renova por volta das 5h |
+| Chat responde `503` | **LLM fora do ar** ou falha ao ler a base no Mongo | Veja `docker compose logs backend`. Se for o LLM, tente de novo |
+| "Não encontrei uma fonte confiável" | Nenhuma versão publicada, ou a base não cobre o assunto | Não é erro: envie um documento sobre o tema e publique |
 | Documento novo não aparece no chat | Está no rascunho | Aprove todos os documentos e publique |
 | `409` ao publicar | Há documentos sem processar ou aprovar | A tela lista quais |
 | Contêineres reiniciando na EC2 | Pouca memória | [Requisitos de máquina](#requisitos-de-máquina) |
@@ -941,7 +952,7 @@ Caminhos a partir de `src/backend/src/aurora_backend/`, salvo indicação.
 | Documentos, trechos e GridFS | `contexts/knowledge_admin/services/documents/` |
 | Extração e divisão em trechos | `contexts/knowledge_admin/services/extraction/` |
 | Geração dos vetores | `contexts/knowledge_admin/services/processing/service.py` |
-| Publicação, importação e reconstrução | `contexts/knowledge_admin/services/versions/` |
+| Publicação e reconstrução | `contexts/knowledge_admin/services/versions/` |
 | Vetores pelo Gemini | `contexts/conversation/services/embedding_model/gemini.py` |
 | Busca por vetores e por palavras | `contexts/conversation/services/knowledge_base/` |
 | Usuários e auditoria | `contexts/access/services/` |

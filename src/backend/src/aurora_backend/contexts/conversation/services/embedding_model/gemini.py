@@ -18,6 +18,7 @@ from google.genai import errors, types
 
 from aurora_backend.contexts.conversation.services.embedding_model.port import (
     EmbeddingModelUnavailableError,
+    EmbeddingQuotaExhaustedError,
     Vector,
 )
 
@@ -74,6 +75,10 @@ class GeminiEmbeddingModel:
                 response = await asyncio.wait_for(self._request(texts), timeout)
                 break
             except errors.APIError as exc:
+                if _daily_quota_exhausted(exc):
+                    raise EmbeddingQuotaExhaustedError(
+                        "gemini: cota diária esgotada (HTTP 429)"
+                    ) from exc
                 reason, delay = f"HTTP {exc.code}", _retry_delay(exc, attempt)
                 cause: Exception = exc
             except _TRANSPORT_ERRORS as exc:
@@ -112,20 +117,20 @@ def _retry_delay(exc: errors.APIError, attempt: int) -> float | None:
         return _backoff(attempt)
     if exc.code != 429:
         return None
-    details = _error_details(exc.details)
-    quotas = [
-        str(violation.get("quotaId", ""))
-        for detail in details
-        for violation in detail.get("violations", ())
-    ]
-    if any("PerDay" in quota for quota in quotas):
-        return None
-    for detail in details:
+    for detail in _error_details(exc.details):
         try:
             return float(str(detail["retryDelay"]).removesuffix("s")) + 1.0
         except (KeyError, ValueError):
             continue
     return _backoff(attempt)
+
+
+def _daily_quota_exhausted(exc: errors.APIError) -> bool:
+    return exc.code == 429 and any(
+        "PerDay" in str(violation.get("quotaId", ""))
+        for detail in _error_details(exc.details)
+        for violation in detail.get("violations", ())
+    )
 
 
 def _error_details(body: Any) -> list[Mapping[str, Any]]:

@@ -14,6 +14,10 @@ from aurora_backend.contexts.conversation.services.knowledge_base.repository imp
 )
 
 
+class NoPublishedBaseError(KnowledgeUnavailableError):
+    """A equipe ainda não publicou nenhuma versão: não é falha, só não há fonte."""
+
+
 class KnowledgeBaseSource(Protocol):
     async def current(self) -> KnowledgeBaseRepository:
         """Base vigente; KnowledgeUnavailableError quando não há base para responder."""

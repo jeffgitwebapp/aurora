@@ -52,6 +52,7 @@ from aurora_backend.contexts.conversation.services.knowledge_base.selector impor
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.source import (
     KnowledgeBaseSource,
+    NoPublishedBaseError,
     SnapshotSource,
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.vector_search import (
@@ -244,7 +245,10 @@ class KnowledgeBaseService:
         return candidate.similarity is not None and candidate.similarity >= self._min_similarity
 
     async def retrieve(self, message: str) -> KnowledgeResult:
-        base = await self._current()
+        try:
+            base = await self._current()
+        except NoPublishedBaseError:
+            return KnowledgeResult(status=KnowledgeStatus.NO_SOURCE)
         found = await self._search(base, message)
         ranked = [candidate.chunk for candidate in found]
         if isinstance(self._selector, AgenticChunkSelector):

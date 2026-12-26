@@ -12,12 +12,9 @@
   memória, sem Mongo), fila de processamento iniciada (retoma o que ficou em
   `processing`), `app.state.document_management` e `app.state.version_publisher`. Sem
   busca vetorial, as rotas de documentos e versões respondem 503.
-- **Importação inicial (G3/T7):** com a gestão ligada e nenhuma versão no banco, a base
-  empacotada (v0.03) é importada e publicada como demonstração, uma vez só.
-  AURORA_KB_SEED=0 desliga.
-- **Vetores que faltam:** gerados na subida a partir dos trechos (banco ou backup sem
-  vetores, ou troca do modelo). Com o modelo fora do ar, o app sobe assim mesmo e o chat
-  busca só por palavras.
+- **Nada é cadastrado nem vetorizado na subida (GU-12):** os documentos entram pela tela
+  da equipe. Se faltam vetores (banco ou backup sem eles, ou troca do modelo), o log avisa
+  e o chat busca só por palavras até alguém rodar `scripts/rebuild_vector_index.py`.
 
 Sem AURORA_MONGODB_URI, Mongo e busca vetorial não são abertos e o app sobe como antes.
 Com ela, configuração inválida ou Mongo fora do ar impede a subida (fail-fast).
@@ -52,7 +49,6 @@ from aurora_backend.contexts.accounts.services.accounts.records import (
 from aurora_backend.contexts.accounts.services.accounts.service import AccountService
 from aurora_backend.contexts.conversation.services.embedding_model import (
     EmbeddingModel,
-    EmbeddingModelUnavailableError,
     create_embedding_model,
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.vector_search import (
@@ -79,9 +75,8 @@ from aurora_backend.contexts.knowledge_admin.services.versions.published_source 
     PublishedVersionSource,
 )
 from aurora_backend.contexts.knowledge_admin.services.versions.rebuild import (
-    rebuild_missing_vectors,
+    stale_scopes,
 )
-from aurora_backend.contexts.knowledge_admin.services.versions.seed import import_base_once
 from aurora_backend.contexts.knowledge_admin.services.versions.service import VersionPublisher
 from aurora_backend.shared.persistence.mongo import (
     MongoConnection,
@@ -131,17 +126,7 @@ def infrastructure_lifespan(
         [MongoConnection | None], Awaitable[AccessRepository]
     ] = open_access_repository,
     extract: Extract = extract_in_child,
-    seed_base: bool | None = None,
 ) -> Lifespan:
-    """`seed_base=None` lê AURORA_KB_SEED (padrão: ligada)."""
-    if seed_base is None:
-        seed_base = os.environ.get("AURORA_KB_SEED", "1").strip().lower() not in {
-            "0",
-            "false",
-            "no",
-            "off",
-        }
-
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         _clear_state(application)
@@ -200,17 +185,14 @@ def infrastructure_lifespan(
                     vector_search.embedding_model,
                     application.state.access_service.audit,
                 )
-                if seed_base:
-                    await import_base_once(management.processor, publisher)
-                try:
-                    await rebuild_missing_vectors(
-                        management.repository, vector_search.index, vector_search.embedding_model
-                    )
-                except EmbeddingModelUnavailableError as exc:
+                stale = await stale_scopes(
+                    management.repository, vector_search.index, vector_search.embedding_model
+                )
+                if stale:
                     logger.warning(
-                        "aurora.rebuild: vetores não gerados (%s); o chat busca só por palavras "
-                        "até a próxima subida",
-                        exc,
+                        "aurora.vector_search: faltam vetores de %s; a busca neles é só por "
+                        "palavras. Para gerar: python scripts/rebuild_vector_index.py --missing",
+                        ", ".join(sorted(stale)),
                     )
                 resumed = await management.queue.start()
                 stack.push_async_callback(management.queue.stop)
@@ -260,7 +242,7 @@ async def _connect_published_knowledge(application: FastAPI) -> None:
     )
     active = await management.repository.get_active()
     if active is None:
-        logger.warning("aurora.knowledge: chat no Mongo, mas nenhuma versão ativa (503)")
+        logger.warning("aurora.knowledge: nenhuma versão publicada; o chat responde sem fontes")
     else:
         logger.info("aurora.knowledge: chat na versão ativa %s (Mongo)", active.version_id)
 

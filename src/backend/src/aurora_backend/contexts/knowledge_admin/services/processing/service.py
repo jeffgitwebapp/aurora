@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from aurora_backend.contexts.conversation.services.embedding_model.port import (
     EmbeddingModel,
     EmbeddingModelUnavailableError,
+    EmbeddingQuotaExhaustedError,
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.models import KnowledgeChunk
 from aurora_backend.contexts.knowledge_admin.services.documents.models import (
@@ -57,6 +58,10 @@ PASSAGE_SEPARATOR = "::"
 UNAVAILABLE_REASON = (
     "Os vetores não puderam ser gerados agora (modelo ou índice indisponível). "
     "Tente processar de novo mais tarde."
+)
+QUOTA_REASON = (
+    "A cota diária do serviço que gera os vetores acabou. Ela se renova todos os dias: "
+    "tente processar de novo mais tarde."
 )
 UNEXPECTED_REASON = "O processamento falhou por um erro inesperado. Tente de novo."
 
@@ -134,9 +139,10 @@ class DocumentProcessor:
             embedded, reused = await self._store_vectors(document, chunks)
         except (InvalidDocumentError, ExtractionFailedError) as exc:
             return await self._fail(document, str(exc))
-        except (EmbeddingModelUnavailableError, VectorIndexUnavailableError):
-            LOGGER.warning("aurora.documents: vetores indisponíveis para %s", document.id)
-            return await self._fail(document, UNAVAILABLE_REASON)
+        except (EmbeddingModelUnavailableError, VectorIndexUnavailableError) as exc:
+            LOGGER.warning("aurora.documents: %s sem vetores: %s", document.source_id, exc)
+            exhausted = isinstance(exc, EmbeddingQuotaExhaustedError)
+            return await self._fail(document, QUOTA_REASON if exhausted else UNAVAILABLE_REASON)
         except Exception:
             LOGGER.exception("aurora.documents: falha inesperada ao processar %s", document.id)
             return await self._fail(document, UNEXPECTED_REASON)

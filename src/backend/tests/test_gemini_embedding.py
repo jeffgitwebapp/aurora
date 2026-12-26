@@ -21,6 +21,9 @@ from aurora_backend.contexts.conversation.services.embedding_model.gemini import
     PASSAGE_BATCH,
     GeminiEmbeddingModel,
 )
+from aurora_backend.contexts.conversation.services.embedding_model.port import (
+    EmbeddingQuotaExhaustedError,
+)
 
 SECRET_TEXT = "ele me ameaçou ontem"
 
@@ -129,7 +132,6 @@ def test_passages_give_up_when_the_quota_does_not_recover() -> None:
 @pytest.mark.parametrize(
     "failure",
     [
-        quota_error("EmbedContentRequestsPerDay-FreeTier", "0s"),
         api_error(400),
         api_error(403),
     ],
@@ -138,6 +140,15 @@ def test_errors_that_waiting_does_not_fix_fail_at_once(failure: errors.APIError)
     model, waits = build(FakeModels(failure))
 
     with pytest.raises(EmbeddingModelUnavailableError):
+        asyncio.run(model.embed_passages(("a",)))
+    assert waits == []
+
+
+def test_exhausted_daily_quota_fails_at_once_and_says_why() -> None:
+    quota = "EmbedContentRequestsPerDayPerProjectPerModel-FreeTier"
+    model, waits = build(FakeModels(quota_error(quota, "33956s")))
+
+    with pytest.raises(EmbeddingQuotaExhaustedError, match="cota diária esgotada"):
         asyncio.run(model.embed_passages(("a",)))
     assert waits == []
 

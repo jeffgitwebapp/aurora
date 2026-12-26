@@ -14,9 +14,6 @@ Se algo falha antes da troca, a coleção e os trechos novos são apagados e a v
 ativa continua a mesma. Se um documento muda durante a cópia, a publicação é desfeita.
 Depois da troca, ficam a ativa e as 3 versões mais recentes; as demais são apagadas
 (O-09). Ativar uma versão anterior só troca o ponteiro, se o modelo de vetores bate.
-
-`publish_demo` (importação inicial, T7) publica sem exigir aprovação: a versão fica
-marcada `demo` e os trechos mantêm o status `pendente` (GD-04).
 """
 
 import asyncio
@@ -66,9 +63,6 @@ BLOCKER_REASONS = {
     ReviewStatus.PENDING: "Aguardando revisão.",
     ReviewStatus.CHANGES_REQUESTED: "A revisão pediu alterações.",
 }
-
-
-_NOT_READY_REASONS = {BLOCKER_REASONS["processing"], BLOCKER_REASONS["failed"]}
 
 
 @dataclass(frozen=True)
@@ -150,11 +144,6 @@ class VersionPublisher:
         async with self._lock:
             return await self._publish(actor)
 
-    async def publish_demo(self, version_id: str) -> KbVersion:
-        """Versão de demonstração com o rascunho como está (importação inicial, T7)."""
-        async with self._lock:
-            return await self._publish(None, version_id=version_id, demo=True)
-
     async def activate(self, actor: Actor, version_id: str) -> ActivePointer:
         version = await self.repository.get_version(version_id)
         if version is None:
@@ -181,27 +170,23 @@ class VersionPublisher:
         )
         return pointer
 
-    async def _publish(
-        self, actor: Actor | None, *, version_id: str | None = None, demo: bool = False
-    ) -> KbVersion:
+    async def _publish(self, actor: Actor) -> KbVersion:
         documents = await self._draft_documents()
         if not documents:
             raise PublishBlockedError("Não há documentos no rascunho para publicar.")
-        blockers = tuple(
-            b for b in _blockers(documents) if not demo or b.reason in _NOT_READY_REASONS
-        )
+        blockers = tuple(_blockers(documents))
         if blockers:
             raise PublishBlockedError(
                 "A publicação precisa de todos os documentos processados e aprovados.",
                 blockers,
             )
         versions = await self.repository.list_versions()
-        version_id = version_id or next_version(versions[0].id if versions else None)
+        version_id = next_version(versions[0].id if versions else None)
         collection = vector_collection_for(version_id)
         previous = await self.repository.get_active()
         try:
-            chunks = await self._copy(documents, version_id, collection, approve=not demo)
-            if await self._changed(documents, require_approval=not demo):
+            chunks = await self._copy(documents, version_id, collection)
+            if await self._changed(documents):
                 raise PublishConflictError(
                     "Um documento mudou durante a publicação. Confira e publique de novo."
                 )
@@ -215,17 +200,14 @@ class VersionPublisher:
                 embedding_dimensions=self.embedding_model.dimensions,
                 vector_collection=collection,
                 source_hash=_source_hash(chunks),
-                published_by=actor.user_id if actor else None,
+                published_by=actor.user_id,
                 published_at=self._clock(),
-                demo=demo,
             )
             await self.repository.insert_version(version)
         except BaseException:
             await self._discard(version_id, collection)
             raise
-        await self.repository.set_active(
-            ActivePointer(version_id, actor.user_id if actor else None, self._clock())
-        )
+        await self.repository.set_active(ActivePointer(version_id, actor.user_id, self._clock()))
         await self._record(
             AuditAction.VERSION_PUBLISHED,
             actor,
@@ -233,7 +215,6 @@ class VersionPublisher:
             previous_version=version.parent,
             document_count=len(documents),
             chunk_count=len(chunks),
-            demo=demo,
         )
         LOGGER.info(
             "aurora.versions: %s publicada e ativa (%d documentos, %d trechos)",
@@ -245,7 +226,7 @@ class VersionPublisher:
         return version
 
     async def _copy(
-        self, documents: list[Document], version_id: str, collection: str, *, approve: bool
+        self, documents: list[Document], version_id: str, collection: str
     ) -> list[StoredChunk]:
         await self.index.ensure_collection(collection, self.embedding_model.dimensions)
         copied: list[StoredChunk] = []
@@ -260,7 +241,7 @@ class VersionPublisher:
                     version_id,
                     document.id,
                     stored.content_hash,
-                    replace(stored.chunk, status=ChunkStatus.APPROVED) if approve else stored.chunk,
+                    replace(stored.chunk, status=ChunkStatus.APPROVED),
                 )
                 for stored in drafts
             ]
@@ -284,13 +265,11 @@ class VersionPublisher:
                 )
             await self.index.upsert(collection, records)
 
-    async def _changed(self, documents: list[Document], *, require_approval: bool) -> bool:
+    async def _changed(self, documents: list[Document]) -> bool:
         current = {document.id: document for document in await self._draft_documents()}
         return set(current) != {document.id for document in documents} or any(
             current[document.id].revision != document.revision
-            or (
-                require_approval and current[document.id].review_status is not ReviewStatus.APPROVED
-            )
+            or current[document.id].review_status is not ReviewStatus.APPROVED
             for document in documents
         )
 
@@ -302,7 +281,7 @@ class VersionPublisher:
         except Exception:  # a limpeza não esconde o erro original
             LOGGER.exception("aurora.versions: falha ao desfazer a publicação de %s", version_id)
 
-    async def _apply_retention(self, actor: Actor | None, active_id: str) -> None:
+    async def _apply_retention(self, actor: Actor, active_id: str) -> None:
         others = [v for v in await self.repository.list_versions() if v.id != active_id]
         others.sort(key=lambda version: parse_version(version.id), reverse=True)
         collections = set(await self.index.list_collections())
@@ -317,13 +296,13 @@ class VersionPublisher:
         return list(await self.repository.list_documents(states))
 
     async def _record(
-        self, action: AuditAction, actor: Actor | None, version_id: str, **details: object
+        self, action: AuditAction, actor: Actor, version_id: str, **details: object
     ) -> None:
         await self.audit.record(
             action,
             Outcome.SUCCESS,
-            actor_id=actor.user_id if actor else None,
-            actor_login=actor.login if actor else None,
+            actor_id=actor.user_id,
+            actor_login=actor.login,
             target_type=TARGET_TYPE,
             target_id=version_id,
             **details,  # type: ignore[arg-type]

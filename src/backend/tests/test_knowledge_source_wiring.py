@@ -33,7 +33,7 @@ from aurora_backend.shared.persistence.mongo import (
 )
 from aurora_backend.shared.persistence.vector_index.memory import InMemoryVectorIndex
 from aurora_backend.shared.persistence.vector_index.mongo import MongoVectorIndex
-from knowledge_fakes import FakeEmbedding, extract_here
+from knowledge_fakes import FakeEmbedding, extract_here, register_base
 
 MONGODB_URI = os.environ.get("AURORA_TEST_MONGODB_URI", "")
 QUESTION = {"message": "violencia psicologica e crime"}
@@ -80,7 +80,7 @@ def test_mongo_source_without_mongo_or_vectors_does_not_start(
     for vectors in (fake_vectors, no_vectors):
         app = create_app(
             lifespan=infrastructure_lifespan(
-                lambda: None, load_vector_search=vectors, extract=extract_here, seed_base=False
+                lambda: None, load_vector_search=vectors, extract=extract_here
             )
         )
         error = pytest.raises(RuntimeError, match="exige AURORA_MONGODB_URI")
@@ -105,71 +105,45 @@ def mongo_app(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, Mon
         asyncio.run(drop())
 
 
-def start(settings: MongoSettings, *, seed: bool, vectors: Any = fake_vectors) -> TestClient:
+def start(settings: MongoSettings, *, vectors: Any = fake_vectors) -> TestClient:
     return TestClient(
         create_app(
             lifespan=infrastructure_lifespan(
                 lambda: settings,
                 load_vector_search=vectors,
                 extract=extract_here,
-                seed_base=seed,
             )
         )
     )
 
 
+def register(client: TestClient) -> None:
+    state = client.app.state  # type: ignore[attr-defined]
+    assert client.portal is not None
+    client.portal.call(register_base, state.document_management.processor, state.version_publisher)
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(not MONGODB_URI, reason="AURORA_TEST_MONGODB_URI não definida")
-def test_chat_reads_the_active_version_in_mongo(mongo_app: MongoSettings) -> None:
-    with start(mongo_app, seed=False) as client:
-        assert client.post("/api/chat/messages", json=QUESTION).status_code == 503
+def test_chat_has_no_source_until_the_team_publishes_a_version(mongo_app: MongoSettings) -> None:
+    with start(mongo_app) as client:
+        before = client.post("/api/chat/messages", json=QUESTION)
+        register(client)
+        payload = client.post("/api/chat/messages", json=QUESTION).json()  # sem reiniciar
 
-    with start(mongo_app, seed=True) as client:  # importa a v0.03 e a deixa ativa
-        payload = client.post("/api/chat/messages", json=QUESTION).json()
-
+    assert before.status_code == 200
+    assert (before.json()["knowledge_status"], before.json()["sources"]) == ("no_source", [])
+    assert before.json()["reply"]
     assert payload["knowledge_status"] == "found"
-    # Vetores falsos (aleatórios) mudam a ordem; os trechos vêm da v0.03 importada.
+    # Vetores falsos (aleatórios) mudam a ordem; os trechos são os da base cadastrada.
     snapshot = KnowledgeBaseRepository.from_file()
     assert payload["sources"]
     assert all(snapshot.get(source["id"]) is not None for source in payload["sources"])
-    assert payload["demo"] is True
 
 
 @pytest.mark.integration
 @pytest.mark.skipif(not MONGODB_URI, reason="AURORA_TEST_MONGODB_URI não definida")
-def test_startup_makes_the_vectors_missing_in_mongo(mongo_app: MongoSettings) -> None:
-    async def mongo_vectors(connection: MongoConnection | None) -> VectorSearch:
-        assert connection is not None
-        return VectorSearch(FakeEmbedding(), MongoVectorIndex(connection.database))  # type: ignore[arg-type]
-
-    async def forget_vectors() -> None:
-        connection = await connect_mongo(mongo_app)
-        await connection.database["chunk_vectors"].drop()
-        await connection.database["vector_collections"].drop()
-        await connection.close()
-
-    async def vector_counts() -> dict[str, int]:
-        connection = await connect_mongo(mongo_app)
-        index = MongoVectorIndex(connection.database)
-        counts = {name: await index.count(name) for name in await index.list_collections()}
-        await connection.close()
-        return counts
-
-    with start(mongo_app, seed=True, vectors=mongo_vectors):
-        pass
-    seeded = asyncio.run(vector_counts())
-    asyncio.run(forget_vectors())  # banco de antes dos vetores no Mongo
-    with start(mongo_app, seed=True, vectors=mongo_vectors) as client:
-        payload = client.post("/api/chat/messages", json=QUESTION).json()
-
-    assert seeded == {"kb_draft": 165, "kb_v0_03": 165}
-    assert asyncio.run(vector_counts()) == seeded
-    assert payload["knowledge_status"] == "found"
-
-
-@pytest.mark.integration
-@pytest.mark.skipif(not MONGODB_URI, reason="AURORA_TEST_MONGODB_URI não definida")
-def test_app_starts_and_answers_by_words_with_the_model_offline(
+def test_startup_only_warns_about_missing_vectors_and_the_chat_uses_words(
     mongo_app: MongoSettings, caplog: pytest.LogCaptureFixture
 ) -> None:
     model = FakeEmbedding()
@@ -178,11 +152,21 @@ def test_app_starts_and_answers_by_words_with_the_model_offline(
         assert connection is not None
         return VectorSearch(model, MongoVectorIndex(connection.database))  # type: ignore[arg-type]
 
-    with start(mongo_app, seed=True, vectors=vectors):
-        pass
-    model.model, model.fail = "outro-modelo", True  # trocou o provedor e ele está fora
-    with start(mongo_app, seed=True, vectors=vectors) as client:
+    async def forget_vectors() -> None:
+        connection = await connect_mongo(mongo_app)
+        await connection.database["chunk_vectors"].drop()
+        await connection.database["vector_collections"].drop()
+        await connection.close()
+
+    with start(mongo_app, vectors=vectors) as client:
+        register(client)
+    with start(mongo_app, vectors=vectors):
+        assert "faltam vetores" not in caplog.text
+    asyncio.run(forget_vectors())
+    model.calls.clear()
+    with start(mongo_app, vectors=vectors) as client:
         payload = client.post("/api/chat/messages", json=QUESTION).json()
 
+    assert "faltam vetores de draft, v0.01" in caplog.text
     assert payload["knowledge_status"] == "found"
-    assert "aurora.rebuild: vetores não gerados" in caplog.text
+    assert model.calls == []  # nada foi vetorizado por conta própria

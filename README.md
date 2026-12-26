@@ -369,7 +369,7 @@ O backend decide o que responder; o frontend só exibe o texto de `reply`, as fo
 | `GEMINI_API_KEY` | chave | Gera os vetores da busca: **obrigatória com o Mongo ligado**, em qualquer motor e mesmo com o Claude. É também a chave do LLM Gemini. Nunca no repositório |
 | `ANTHROPIC_API_KEY` | chave | Só se o LLM for o Claude; nunca no repositório |
 | `AURORA_AGENTIC_SEARCH` | `false` (padrão), `true` | Só no motor `llm`: o LLM pode pedir até 2 buscas extras com termos técnicos quando a mensagem usa palavras do dia a dia |
-| `AURORA_KB_SOURCE` | `snapshot` (padrão no código), `mongo` (padrão no `docker-compose.yml`) | Só nos motores `base` e `llm` (nas fixtures é ignorada). `snapshot`: a base do código, busca BM25. `mongo`: a versão ativa publicada pela equipe em `/api/knowledge/versions`, busca por vetores, com BM25 de reserva; publicar ou ativar outra versão vale na mensagem seguinte. Exige `AURORA_MONGODB_URI`; sem ela o backend não sobe, e sem versão ativa o chat responde 503 |
+| `AURORA_KB_SOURCE` | `snapshot` (padrão no código), `mongo` (padrão no `docker-compose.yml`) | Só nos motores `base` e `llm` (nas fixtures é ignorada). `snapshot`: a base do código, busca BM25. `mongo`: a versão ativa publicada pela equipe em `/api/knowledge/versions`, busca por vetores, com BM25 de reserva; publicar ou ativar outra versão vale na mensagem seguinte. Exige `AURORA_MONGODB_URI`; sem ela o backend não sobe. Sem versão publicada, o chat responde que não encontrou fonte |
 
 Valor inválido ou chave ausente impedem a subida do backend; não há troca silenciosa de motor. O log de subida mostra o motor ativo (`aurora.chat_engine: ...`).
 

@@ -14,6 +14,9 @@ from typing import Any
 import pytest
 from pymongo import AsyncMongoClient
 
+from aurora_backend.contexts.conversation.services.embedding_model.port import (
+    EmbeddingQuotaExhaustedError,
+)
 from aurora_backend.contexts.conversation.services.knowledge_base.models import KnowledgeChunk
 from aurora_backend.contexts.knowledge_admin.services.documents.memory_repository import (
     InMemoryDocumentFiles,
@@ -32,6 +35,7 @@ from aurora_backend.contexts.knowledge_admin.services.documents.models import (
 from aurora_backend.contexts.knowledge_admin.services.extraction.chunking import extract_chunks
 from aurora_backend.contexts.knowledge_admin.services.processing.queue import ProcessingQueue
 from aurora_backend.contexts.knowledge_admin.services.processing.service import (
+    QUOTA_REASON,
     UNAVAILABLE_REASON,
     DocumentProcessor,
     passage_id,
@@ -292,6 +296,24 @@ def test_unavailable_model_fails_closed_without_storing_chunks() -> None:
     assert document.state is DocumentState.FAILED
     assert document.failure_reason == UNAVAILABLE_REASON
     assert chunks == ()
+
+
+def test_exhausted_daily_quota_is_told_to_the_team_and_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    harness = Harness()
+
+    async def exhausted(_: tuple[str, ...]) -> Any:
+        raise EmbeddingQuotaExhaustedError("gemini: cota diária esgotada (HTTP 429)")
+
+    harness.embedding.embed_passages = exhausted  # type: ignore[method-assign]
+
+    async def body() -> Any:
+        document = await harness.upload(THREE_SECTIONS)
+        return await harness.processor.process(document.id)
+
+    assert run(body).failure_reason == QUOTA_REASON
+    assert "guia-atendimento sem vetores: gemini: cota diária esgotada" in caplog.text
 
 
 def test_result_is_discarded_if_the_document_changed_meanwhile() -> None:

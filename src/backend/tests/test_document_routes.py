@@ -51,7 +51,7 @@ def client() -> Iterator[TestClient]:
 
     app = create_app(
         lifespan=infrastructure_lifespan(
-            lambda: None, load_vector_search=vector_search, extract=extract_here, seed_base=False
+            lambda: None, load_vector_search=vector_search, extract=extract_here
         )
     )
     with TestClient(app) as test_client:

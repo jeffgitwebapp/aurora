@@ -65,8 +65,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      # Folga para a primeira subida: importação da base e vetores pela API do Gemini.
-      start_period: 300s
+      # Sobe em segundos: a subida não cadastra documentos nem gera vetores.
+      start_period: 60s
 
   frontend:
     image: ghcr.io/${IMAGE_OWNER:?Set IMAGE_OWNER}/aurora-frontend:${IMAGE_TAG:-latest}

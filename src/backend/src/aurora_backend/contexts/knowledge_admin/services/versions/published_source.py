@@ -2,8 +2,9 @@
 
 Implementa a porta KnowledgeBaseSource do contexto de conversa. O ponteiro da versão
 ativa é lido a cada mensagem (uma leitura de um documento); os trechos só são
-carregados de novo quando a versão muda. Sem versão ativa ou com o banco fora do ar,
-o chat recebe KnowledgeUnavailableError (503), nunca uma resposta sem a base.
+carregados de novo quando a versão muda. Com o banco fora do ar, o chat
+recebe KnowledgeUnavailableError (503). Sem nenhuma versão publicada, recebe
+NoPublishedBaseError e responde que não encontrou fonte (GU-12).
 """
 
 import asyncio
@@ -17,6 +18,9 @@ from aurora_backend.contexts.conversation.services.knowledge_base.models import 
 )
 from aurora_backend.contexts.conversation.services.knowledge_base.repository import (
     KnowledgeBaseRepository,
+)
+from aurora_backend.contexts.conversation.services.knowledge_base.source import (
+    NoPublishedBaseError,
 )
 from aurora_backend.contexts.knowledge_admin.services.documents.port import DocumentRepository
 
@@ -40,7 +44,7 @@ class PublishedVersionSource:
             LOGGER.warning("aurora.knowledge: ponteiro da versão ativa ilegível: %s", exc)
             raise KnowledgeUnavailableError(UNREADABLE_VERSION) from exc
         if pointer is None:
-            raise KnowledgeUnavailableError(NO_ACTIVE_VERSION)
+            raise NoPublishedBaseError(NO_ACTIVE_VERSION)
         loaded = self._loaded
         if loaded is not None and loaded.kb_version == pointer.version_id:
             return loaded

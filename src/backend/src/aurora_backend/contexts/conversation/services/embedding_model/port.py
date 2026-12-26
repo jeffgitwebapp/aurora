@@ -11,7 +11,11 @@ Vector = tuple[float, ...]
 
 
 class EmbeddingModelUnavailableError(RuntimeError):
-    """Modelo não carregado ou falha ao gerar o vetor (falha fechada → 503)."""
+    """Modelo não carregado ou falha ao gerar o vetor (sem vetores, a busca é por palavras)."""
+
+
+class EmbeddingQuotaExhaustedError(EmbeddingModelUnavailableError):
+    """Cota diária do provedor esgotada: insistir antes da renovação não adianta."""
 
 
 class EmbeddingModel(Protocol):
