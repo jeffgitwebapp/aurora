@@ -229,7 +229,7 @@ Sessão: token opaco em `Authorization: Bearer`, guardado no front só em memór
 | 3 | G3 | Documentos: envio nos 4 formatos com metadados, extração, divisão em trechos, vetores em lotes e em segundo plano (O-04 a O-07, O-09), edição, remoção, revisão, publicação de versão com troca atômica, reativação, importação da base atual | G2 | **Implementada, validada e commitada (`232a553`).** Não muda nada na EC2 |
 | 4 | G4 | Chat lendo a versão ativa do Mongo (busca híbrida + seletor), `AURORA_KB_SOURCE`, medição com o dataset de `evals/v1_2` comparada ao BM25 atual | G3 | **Implementada, validada e commitada (`e75a3fd`).** Compose com `AURORA_KB_SOURCE=mongo`; a EC2 (`docker-compose.prod.yml`) não muda |
 | 5 | G5 | Front: área `/admin` (entrar, trocar senha, documentos, publicação, acessos, auditoria) com rotas protegidas | G2 (telas de acesso), G3 (telas de documentos) | **Implementada, validada e commitada (`3114460`).** Só front: nenhuma rota do backend mudou |
-| 6 | G6 | AWS: compose de produção com `mongo` e `chroma`, `/opt/aurora/data`, variáveis no `backend.env`, workflow, medição da memória (GD-01); sem HTTPS por enquanto (GD-03). **Só com aprovação explícita**; teste humano na AWS | G4, G5 | **Implementada e validada localmente** (compose de produção testado no WSL); falta o deploy pela usuária e o teste humano na AWS |
+| 6 | G6 | AWS: compose de produção com `mongo` e `chroma`, `/opt/aurora/data`, variáveis no `backend.env`, workflow, medição da memória (GD-01); sem HTTPS por enquanto (GD-03). **Só com aprovação explícita**; teste humano na AWS | G4, G5 | **Implementada, validada localmente e commitada (`f8fe147`)** (compose de produção testado no WSL); falta o deploy pela usuária e o teste humano na AWS |
 
 ### 6.2 Critério de conclusão
 

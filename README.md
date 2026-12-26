@@ -48,6 +48,7 @@ aurora/
 ├── docker-compose.yml                  # Execução local (portas só em 127.0.0.1)
 ├── docker-compose.prod.yml             # Produção na EC2 (frontend na porta 80; backend, Mongo e Chroma só na rede interna)
 ├── DEPLOY-EC2.md                       # Guia de deploy
+├── BASE-VETORIAL.md                    # MongoDB, ChromaDB, vetores e como remontar o ambiente
 ├── src/                                # Código-fonte da aplicação
 │   ├── backend/                        # FastAPI + uv (Python 3.12+)
 │   │   ├── pyproject.toml / uv.lock / Dockerfile
@@ -275,6 +276,8 @@ Não coloque a chave SSH ou o token no repositório, no workflow ou em mensagens
 Depois de adicionar os secrets, faça o merge de um PR de `develop` para `release`. Acompanhe o workflow em **Actions**; após a publicação, a aplicação ficará em `http://ec2-3-137-205-13.us-east-2.compute.amazonaws.com`. O Compose de produção publica apenas o frontend na porta 80 e mantém backend, MongoDB e ChromaDB acessíveis só pela rede interna; os dados ficam em `/opt/aurora/data` e as senhas do Mongo em `/opt/aurora/mongo.env` e `/opt/aurora/backend.env`, criados à mão na EC2 antes do deploy (ver [Mongo e Chroma](./DEPLOY-EC2.md#mongo-e-chroma-g6)). O arquivo [`docker-compose.prod.yml`](./docker-compose.prod.yml) é separado do Compose local para preservar a execução de desenvolvimento.
 
 Para o passo a passo completo da instância, Docker/Compose, SSH, GHCR, secrets e publicação, consulte o [guia de deploy na EC2](./DEPLOY-EC2.md).
+
+Para entender o MongoDB, o ChromaDB e a base vetorial, montar o ambiente do zero, consultar o banco e fazer backup, consulte [BASE-VETORIAL.md](./BASE-VETORIAL.md).
 
 > [!TIP]
 > **Resolução de problema no Windows / OneDrive:**  
