@@ -5,9 +5,9 @@ que os gera, e como remontar tudo do zero.
 
 | | |
 |---|---|
-| **Conferido em** | 26/12/2026, no código da branch `feature/v1.2-gestao-usuarios-documentos` e nos ambientes local e da EC2 |
+| **Conferido em** | 26/12/2026, no código da branch `feature/v1.2-gestao-usuarios-documentos` e nos ambientes local e da EC2; a versão ativa em produção, em 27/12/2026 |
 | **Vale para** | ambiente local (`docker-compose.yml`) e produção (`docker-compose.prod.yml`) |
-| **Produção hoje** | no ar na EC2 desde 26/12/2026, versão `600d685`. Tem 5 documentos no rascunho e **nenhuma versão publicada**: o chat ainda responde sem fontes |
+| **Produção hoje** | no ar na EC2 desde 26/12/2026, versão `600d685`. A base ativa é a **`v0.02`**, publicada em 27/12/2026 com 29 documentos e 81 trechos. A `v0.01` (5 documentos, 8 trechos) continua guardada e pode ser reativada. A revisão jurídica e psicológica do conteúdo ainda está pendente |
 
 **Procurando algo específico?**
 
